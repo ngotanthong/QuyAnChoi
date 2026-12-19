@@ -9,21 +9,11 @@ import {
   Edit3,
   ChevronRight,
 } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  ReferenceLine,
-  Cell,
-} from 'recharts';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
 import type { BankInfo, Gender, LedgerEntry, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime, formatShortVND, formatVND, LEDGER_TYPE_META } from '../format';
+import { formatDateTime, LEDGER_TYPE_META } from '../format';
 import { Amount, BalanceLabel } from '../components/Amount';
 import { VietQRModal } from '../components/VietQRModal';
 import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from '../components/ui';
@@ -92,77 +82,31 @@ export function MembersPage({
 
   const debtTotal = members.reduce((s, m) => s + ((m.balance || 0) < 0 ? -(m.balance || 0) : 0), 0);
   const creditTotal = members.reduce((s, m) => s + ((m.balance || 0) > 0 ? m.balance || 0 : 0), 0);
-  const netMemberBalance = creditTotal - debtTotal; // +: quỹ nợ TV ròng; -: TV nợ quỹ ròng
-  const chartData = members
-    .filter((m) => (m.balance || 0) !== 0)
-    .sort((a, b) => (a.balance || 0) - (b.balance || 0))
-    .map((m) => ({
-      id: m.id,
-      name: m.nickname || m.name,
-      balance: m.balance || 0,
-    }));
+  const netMemberBalance = creditTotal - debtTotal;
 
   return (
     <div className="space-y-4">
-      {/* Combined Net Summary + Bar Chart */}
-      <Card className="p-4 space-y-3">
+      {/* Compact Net Summary */}
+      <Card className="p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-xs text-muted-foreground">Tổng hợp công nợ thành viên (Âm / Dương)</p>
+            <p className="text-xs text-muted-foreground">Tổng hợp công nợ thành viên</p>
             <div className="mt-0.5 flex items-baseline gap-2">
-              <Amount value={netMemberBalance} signed colored className="text-xl font-bold" />
+              <Amount value={netMemberBalance} signed colored className="text-lg font-bold" />
               <span className="text-xs text-muted-foreground">
                 {netMemberBalance > 0
-                  ? '(Quỹ đang nợ TV nhiều hơn)'
+                  ? '(Quỹ nợ TV)'
                   : netMemberBalance < 0
-                    ? '(TV đang nợ quỹ nhiều hơn)'
-                    : '(Đã cân bằng)'}
+                    ? '(TV nợ quỹ)'
+                    : '(Cân bằng)'}
               </span>
             </div>
           </div>
           <div className="flex gap-3 text-xs">
-            <span className="text-negative font-medium">Nợ quỹ: <Amount value={-debtTotal} /></span>
-            <span className="text-positive font-medium">Quỹ nợ: <Amount value={creditTotal} signed /></span>
+            <span className="text-negative font-medium">Nợ: <Amount value={-debtTotal} /></span>
+            <span className="text-positive font-medium">Dư: <Amount value={creditTotal} signed /></span>
           </div>
         </div>
-
-        {chartData.length > 0 && (
-          <div className="w-full" style={{ height: Math.max(150, Math.min(320, chartData.length * 32 + 24)) }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 4 }}>
-                <XAxis
-                  type="number"
-                  tickFormatter={formatShortVND}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={92}
-                  tick={{ fontSize: 11, fill: 'var(--foreground)' }}
-                />
-                <ReferenceLine x={0} stroke="var(--border)" strokeWidth={1.5} />
-                <Tooltip
-                  formatter={(val: any) => [formatVND(Number(val), { signed: true }), 'Số dư']}
-                  contentStyle={{
-                    background: 'var(--card)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '0.75rem',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="balance" radius={[4, 4, 4, 4]} barSize={18}>
-                  {chartData.map((entry) => (
-                    <Cell
-                      key={entry.id}
-                      fill={entry.balance >= 0 ? 'var(--positive)' : 'var(--negative)'}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
       </Card>
 
       {/* Controls */}

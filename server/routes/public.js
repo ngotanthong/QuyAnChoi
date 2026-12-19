@@ -31,6 +31,7 @@ export function createPublicRouter(db) {
                l.payment_method, l.description, l.reversal_of_id, l.occurred_at, l.created_at
         FROM ledger_entries l
         LEFT JOIN members m ON m.id = l.member_id
+        WHERE l.entry_type != 'SESSION_CHARGE'
         ORDER BY l.id DESC
         LIMIT 10
       `),
@@ -175,10 +176,13 @@ export function createPublicRouter(db) {
 
     const where = [];
     const params = [];
+    if (req.query.includeMemberCharges !== 'true' && !memberId) {
+      where.push(`l.entry_type != 'SESSION_CHARGE'`);
+    }
     if (group === 'THU') {
       where.push(`l.entry_type IN ('FUND_CONTRIBUTION', 'FUND_INCOME_OTHER')`);
     } else if (group === 'CHI') {
-      where.push(`l.entry_type IN ('MEMBER_REFUND', 'FUND_DIRECT_EXPENSE', 'FUND_EXPENSE_OTHER', 'MEMBER_ADVANCE', 'SESSION_CHARGE')`);
+      where.push(`l.entry_type IN ('MEMBER_REFUND', 'FUND_DIRECT_EXPENSE', 'FUND_EXPENSE_OTHER', 'MEMBER_ADVANCE')`);
     } else if (entryType) {
       where.push('l.entry_type = ?');
       params.push(entryType);

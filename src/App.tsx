@@ -23,6 +23,7 @@ import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AdminAuthPage } from './pages/AdminAuthPage';
 import { api } from './api';
+import { setCached } from './cache';
 
 type NavTab = 'dashboard' | 'sessions' | 'members' | 'ledger' | 'stats' | 'settings' | 'auth';
 
@@ -52,13 +53,32 @@ function AppShell() {
   const [clubName, setClubName] = useState('Quỹ Cầu Lông');
 
   useEffect(() => {
-    api
-      .get('/api/overview')
-      .then((res) => {
-        if (res?.clubInfo?.name) setClubName(res.clubInfo.name);
-      })
-      .catch(() => {});
-  }, [activeTab]);
+    let active = true;
+    // Prefetch all main tabs in parallel on startup so switching tabs is instant
+    Promise.allSettled([
+      api.get('/api/overview').then((res) => {
+        setCached('overview', res);
+        if (active && res?.clubInfo?.name) setClubName(res.clubInfo.name);
+      }),
+      api.get('/api/sessions').then((res) => {
+        setCached('sessions:ALL', res.sessions);
+        // Also warm up the top 3 most recent sessions in background
+        const topIds: number[] = (res.sessions || []).slice(0, 3).map((s: any) => s.id);
+        for (const sid of topIds) {
+          api.get(`/api/sessions/${sid}`).then((sData) => setCached(`session:${sid}`, sData)).catch(() => {});
+        }
+      }),
+      api.get(isAdmin ? '/api/admin/members' : '/api/members').then((res) => {
+        setCached(isAdmin ? 'members:admin' : 'members:public', res.members);
+        if (!isAdmin) setCached('members:public', res.members);
+      }),
+      api.get('/api/ledger?limit=100').then((res) => setCached('ledger:default', res)),
+      api.get('/api/stats?months=6').then((res) => setCached('stats', res)),
+    ]);
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
 
   const navigate = (tab: NavTab) => {
     setActiveTab(tab);

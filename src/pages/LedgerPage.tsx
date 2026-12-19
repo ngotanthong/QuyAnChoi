@@ -6,6 +6,7 @@ import {
   BookOpenText,
   ArrowDownLeft,
   ArrowUpRight,
+  ChevronRight,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
@@ -16,6 +17,24 @@ import { Amount } from '../components/Amount';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, MoneyInput, Select, Textarea, useToast } from '../components/ui';
 
 type SimpleKind = 'THU' | 'CHI';
+
+/** Split a description like "Cầu lông Chủ Nhật · Quỹ chi: Tiền sân" into clean parts */
+function parseLedgerDisplay(entry: LedgerEntry): { title: string; subtitle: string } {
+  const desc = String(entry.description || '').trim();
+  const dotIdx = desc.indexOf(' · ');
+  if (dotIdx !== -1) {
+    const part1 = desc.slice(0, dotIdx).trim();
+    const part2 = desc.slice(dotIdx + 3).replace(/^(Quỹ chi:|Ứng tiền:)\s*/i, '').trim();
+    return {
+      title: part2 || desc,
+      subtitle: part1,
+    };
+  }
+  return {
+    title: desc,
+    subtitle: entry.member_name ? `Thành viên: ${entry.member_name}` : 'Giao dịch quỹ',
+  };
+}
 
 export function LedgerPage({
   quickAction,
@@ -41,9 +60,7 @@ export function LedgerPage({
         }
       : { fundCashBalance: 0, totalReceivable: 0, totalPayable: 0, netFundEquity: 0 }
   );
-  const [cashOnly, setCashOnly] = useState(false);
   const [groupFilter, setGroupFilter] = useState<'' | 'THU' | 'CHI'>('');
-  const [memberId, setMemberId] = useState('');
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(!cachedLedger);
 
@@ -51,17 +68,16 @@ export function LedgerPage({
   const [presetKind, setPresetKind] = useState<SimpleKind>('THU');
   const [presetMemberId, setPresetMemberId] = useState<number | undefined>();
   const [presetAmount, setPresetAmount] = useState<number | undefined>();
+  const [selectedEntry, setSelectedEntry] = useState<LedgerEntry | null>(null);
   const [reversing, setReversing] = useState<LedgerEntry | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
   const load = useCallback(async () => {
-    const isDefault = !cashOnly && !groupFilter && !memberId && !q.trim();
+    const isDefault = !groupFilter && !q.trim();
     if (!isDefault || !getCached('ledger:default')) setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (cashOnly) params.set('cashOnly', 'true');
       if (groupFilter) params.set('group', groupFilter);
-      if (memberId) params.set('memberId', memberId);
       if (q.trim()) params.set('q', q.trim());
       params.set('limit', '100');
 
@@ -81,11 +97,11 @@ export function LedgerPage({
       if (isDefault) setCached('ledger:default', lRes);
       setCached('members:public', mRes.members);
     } catch (e: any) {
-      toast(e.message || 'Lỗi tải sổ quỹ', 'error');
+      if (!getCached('ledger:default')) toast(e.message || 'Lỗi tải sổ quỹ', 'error');
     } finally {
       setLoading(false);
     }
-  }, [cashOnly, groupFilter, memberId, q, toast]);
+  }, [groupFilter, q, toast]);
 
   useEffect(() => {
     load();
@@ -107,11 +123,13 @@ export function LedgerPage({
       toast('Vui lòng nhập lý do hoàn tác', 'error');
       return;
     }
+    toast('Đang hoàn tác giao dịch...', 'info');
     try {
       await api.post(`/api/admin/ledger/${reversing.id}/reverse`, { reason: reverseReason.trim() });
       invalidateCache();
       toast('Đã tạo bút toán hoàn tác (lịch sử gốc vẫn giữ nguyên)', 'success');
       setReversing(null);
+      setSelectedEntry(null);
       setReverseReason('');
       load();
     } catch (e: any) {
@@ -121,8 +139,8 @@ export function LedgerPage({
 
   return (
     <div className="space-y-4">
-      {/* Fund Cash vs Member Balance */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* Compact Fund Cash Summary */}
+      <div className="grid grid-cols-2 gap-3">
         <Card className="border-primary/25 bg-accent/30 p-3.5">
           <div className="flex items-center gap-1.5 text-xs text-accent-foreground">
             <Wallet className="h-3.5 w-3.5" /> Tiền thực tế quỹ
@@ -130,16 +148,8 @@ export function LedgerPage({
           <Amount value={summary.fundCashBalance} colored={summary.fundCashBalance < 0} className="mt-1 block text-lg font-bold" />
         </Card>
         <Card className="p-3.5">
-          <p className="text-xs text-muted-foreground">Phải thu</p>
-          <Amount value={summary.totalReceivable} className="mt-1 block text-lg font-bold text-negative" />
-        </Card>
-        <Card className="p-3.5">
-          <p className="text-xs text-muted-foreground">Phải trả</p>
-          <Amount value={summary.totalPayable} className="mt-1 block text-lg font-bold text-positive" />
-        </Card>
-        <Card className="p-3.5">
-          <p className="text-xs text-muted-foreground">Tài sản ròng</p>
-          <Amount value={summary.netFundEquity} className="mt-1 block text-lg font-bold text-foreground" />
+          <p className="text-xs text-muted-foreground">Tài sản ròng quỹ</p>
+          <Amount value={summary.netFundEquity} colored={summary.netFundEquity < 0} className="mt-1 block text-lg font-bold" />
         </Card>
       </div>
 
@@ -171,12 +181,12 @@ export function LedgerPage({
         </div>
       )}
 
-      {/* Simple Filters */}
+      {/* Clean Search + Thu/Chi Filter */}
       <Card className="p-3 space-y-2.5">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="relative sm:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm diễn giải hoặc thành viên..." className="pl-9" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm khoản thu, chi..." className="pl-9" />
           </div>
           <div className="flex rounded-lg border border-border bg-muted/60 p-1">
             {[
@@ -195,91 +205,154 @@ export function LedgerPage({
               </button>
             ))}
           </div>
-          <Select value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            <option value="">Tất cả thành viên</option>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
-          </Select>
         </div>
-        <div className="flex items-center justify-between">
-          <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
-            <input type="checkbox" checked={cashOnly} onChange={(e) => setCashOnly(e.target.checked)} className="h-4 w-4 accent-primary" />
-            Chỉ hiện giao dịch tiền thực tế quỹ
-          </label>
-          <span className="text-xs text-muted-foreground">{total} giao dịch</span>
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>Bấm vào từng dòng để xem chi tiết</span>
+          <span>{total} giao dịch</span>
         </div>
       </Card>
 
-      {/* Clean Ledger Rows (long transaction codes hidden) */}
+      {/* Clean, concise Ledger List */}
       {loading ? (
         <Card className="h-48 animate-pulse bg-muted/50" />
       ) : entries.length === 0 ? (
         <EmptyState
           icon={<BookOpenText className="h-6 w-6" />}
           title="Chưa có giao dịch sổ quỹ"
-          description="Sổ quỹ là nguồn dữ liệu bất biến duy nhất. Không xóa hoặc ghi đè giao dịch."
+          description="Sổ quỹ chỉ hiển thị các khoản Thu / Chi của quỹ. Chi tiết từng người xem tại tab Thành viên."
         />
       ) : (
         <Card className="divide-y divide-border overflow-hidden">
           {entries.map((entry) => {
             const meta = LEDGER_TYPE_META[entry.entry_type] || { short: entry.entry_type, tone: 'neutral' };
-            const canReverse =
-              isAdmin &&
-              entry.entry_type !== 'REVERSAL' &&
-              !entry.session_id &&
-              !entry.reversed_by_id;
-            return (
-              <div key={entry.id} className="p-3.5 hover:bg-muted/30" title={`Mã: ${entry.code}`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={meta.tone}>{meta.short}</Badge>
-                      {entry.member_name && <span className="text-xs font-semibold text-foreground">{entry.member_name}</span>}
-                      {entry.reversed_by_id && <Badge tone="negative">Đã hoàn tác</Badge>}
-                    </div>
-                    <p className="text-sm text-foreground">{entry.description}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {formatDateTime(entry.occurred_at)}
-                      {entry.payment_method !== 'INTERNAL' ? ` · ${entry.payment_method === 'TRANSFER' ? 'CK' : 'Tiền mặt'}` : ' · Nội bộ'}
-                      {entry.reference_code ? ` · ${entry.reference_code}` : ''}
-                    </p>
-                  </div>
+            const parsed = parseLedgerDisplay(entry);
+            const cashSign = entry.fund_cash_delta > 0 ? '+' : entry.fund_cash_delta < 0 ? '-' : '';
+            const cashColor =
+              entry.fund_cash_delta > 0
+                ? 'text-positive'
+                : entry.fund_cash_delta < 0
+                ? 'text-negative'
+                : 'text-foreground';
 
-                  <div className="shrink-0 text-right space-y-1">
-                    <Amount value={entry.amount} className="block text-sm font-bold text-foreground" />
-                    <div className="text-[11px] space-y-0.5">
-                      {entry.fund_cash_delta !== 0 && (
-                        <div>
-                          <span className="text-muted-foreground">Quỹ: </span>
-                          <Amount value={entry.fund_cash_delta} signed colored className="font-semibold" />
-                        </div>
-                      )}
-                      {entry.member_balance_delta !== 0 && (
-                        <div>
-                          <span className="text-muted-foreground">TV: </span>
-                          <Amount value={entry.member_balance_delta} signed colored className="font-semibold" />
-                        </div>
-                      )}
-                    </div>
-                    {canReverse && (
-                      <button
-                        onClick={() => {
-                          setReversing(entry);
-                          setReverseReason('');
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-negative-soft hover:text-negative hover:border-negative/30 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3 w-3" /> Hoàn tác
-                      </button>
-                    )}
+            return (
+              <button
+                key={entry.id}
+                onClick={() => setSelectedEntry(entry)}
+                className="flex w-full items-center justify-between gap-3 p-3.5 text-left transition-colors hover:bg-muted/30 cursor-pointer"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={meta.tone}>{meta.short}</Badge>
+                    <span className="truncate text-sm font-semibold text-foreground">{parsed.title}</span>
+                    {entry.reversed_by_id && <Badge tone="negative">Đã hoàn tác</Badge>}
                   </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {parsed.subtitle} · {formatDateTime(entry.occurred_at)}
+                  </p>
                 </div>
-              </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="text-right">
+                    <span className={`font-mono text-sm font-bold tabular-nums ${cashColor}`}>
+                      {cashSign}
+                      <Amount value={entry.amount} />
+                    </span>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                </div>
+              </button>
             );
           })}
         </Card>
       )}
+
+      {/* Detail Modal when tapping any ledger row */}
+      <Modal
+        open={Boolean(selectedEntry)}
+        onClose={() => setSelectedEntry(null)}
+        title="Chi tiết giao dịch"
+      >
+        {selectedEntry && (() => {
+          const meta = LEDGER_TYPE_META[selectedEntry.entry_type] || { label: selectedEntry.entry_type, short: selectedEntry.entry_type, tone: 'neutral' };
+          const parsed = parseLedgerDisplay(selectedEntry);
+          const canReverse =
+            isAdmin &&
+            selectedEntry.entry_type !== 'REVERSAL' &&
+            !selectedEntry.session_id &&
+            !selectedEntry.reversed_by_id;
+
+          return (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Loại giao dịch</span>
+                  <Badge tone={meta.tone}>{meta.label}</Badge>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Nội dung</span>
+                  <span className="font-semibold text-foreground text-right">{parsed.title}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Nguồn / Buổi</span>
+                  <span className="text-foreground text-right">{parsed.subtitle}</span>
+                </div>
+                {selectedEntry.member_name && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Thành viên</span>
+                    <span className="font-medium text-foreground">{selectedEntry.member_name}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Số tiền</span>
+                  <Amount value={selectedEntry.amount} className="text-base font-bold text-foreground" />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Tác động quỹ thực tế</span>
+                  <Amount value={selectedEntry.fund_cash_delta} signed colored className="font-semibold" />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Hình thức</span>
+                  <span className="text-foreground">
+                    {selectedEntry.payment_method === 'TRANSFER'
+                      ? 'Chuyển khoản'
+                      : selectedEntry.payment_method === 'CASH'
+                      ? 'Tiền mặt'
+                      : 'Nội bộ'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Thời gian</span>
+                  <span className="text-foreground">{formatDateTime(selectedEntry.occurred_at)}</span>
+                </div>
+                {selectedEntry.reference_code && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Mã tham chiếu</span>
+                    <span className="font-mono text-xs text-foreground">{selectedEntry.reference_code}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setSelectedEntry(null)}>
+                  Đóng
+                </Button>
+                {canReverse && (
+                  <Button
+                    variant="destructive"
+                    className="flex-1"
+                    onClick={() => {
+                      setReversing(selectedEntry);
+                      setReverseReason('');
+                    }}
+                  >
+                    <RotateCcw className="h-4 w-4" /> Hoàn tác GD
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
 
       {/* Simple Thu / Chi Modal */}
       <CreateLedgerModal
@@ -370,7 +443,6 @@ function CreateLedgerModal({
 
   const selectedMember = members.find((m) => String(m.id) === memberId);
 
-  // Map simple Thu/Chi to exact accounting ledger entry_type
   const resolveEntryType = (): LedgerEntryType => {
     if (kind === 'THU') {
       return memberId ? 'FUND_CONTRIBUTION' : 'FUND_INCOME_OTHER';
@@ -398,7 +470,7 @@ function CreateLedgerModal({
         amount: intAmount,
         payment_method: entryType === 'MEMBER_ADVANCE' ? 'INTERNAL' : paymentMethod,
         reference_code: referenceCode.trim() || null,
-        description: description.trim() || (kind === 'THU' ? 'Thu quỹ' : 'Chi quỹ'),
+        description: description.trim() || (kind === 'THU' ? 'Nộp Quỹ' : 'Chi quỹ'),
         idempotency_key: idempotencyKey,
         confirm_duplicate: confirmDuplicate,
       };
@@ -427,7 +499,6 @@ function CreateLedgerModal({
   return (
     <Modal open={open} onClose={onClose} title="Ghi Thu / Chi">
       <form onSubmit={(e) => submit(e)} className="space-y-4">
-        {/* Clean 2-option toggle */}
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -457,13 +528,13 @@ function CreateLedgerModal({
         </div>
 
         <Field
-          label={kind === 'THU' ? 'Thành viên đóng tiền (tùy chọn)' : 'Liên quan thành viên (tùy chọn)'}
+          label={kind === 'THU' ? 'Thành viên đóng tiền' : 'Liên quan thành viên'}
           hint={
             selectedMember
               ? `Số dư hiện tại: ${(selectedMember.balance || 0) > 0 ? '+' : ''}${(selectedMember.balance || 0).toLocaleString('vi-VN')}₫`
               : kind === 'THU'
-              ? 'Để trống nếu là khoản thu chung khác của quỹ.'
-              : 'Để trống nếu là khoản chi trực tiếp từ quỹ.'
+              ? 'Khoản thu chung của quỹ.'
+              : 'Khoản chi trực tiếp từ quỹ.'
           }
         >
           <Select value={memberId} onChange={(e) => setMemberId(e.target.value)}>
@@ -518,7 +589,7 @@ function CreateLedgerModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             required
-            placeholder={kind === 'THU' ? 'VD: Đóng quỹ tháng 12' : 'VD: Mua 2 ống cầu'}
+            placeholder={kind === 'THU' ? 'Nộp Quỹ' : 'VD: Mua 2 ống cầu'}
           />
         </Field>
 
