@@ -358,6 +358,9 @@ export function createAdminRouter(db) {
         d.guest_note || null
       );
     }
+    if (req.query.fast === '1') {
+      return res.json({ ok: true });
+    }
     res.json(await loadSessionFullData(db, id));
   });
 
@@ -391,6 +394,9 @@ export function createAdminRouter(db) {
         d.guest_count,
         d.guest_note || null
       );
+    }
+    if (req.query.fast === '1') {
+      return res.json({ ok: true });
     }
     res.json(await loadSessionFullData(db, id));
   });

@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { BarChart3, Trophy, Download } from 'lucide-react';
 import { api } from '../api';
+import { getCached, setCached } from '../cache';
 import { useAuth } from '../context/AuthContext';
 import { CATEGORY_META, formatShortVND, formatVND } from '../format';
 import { Amount } from '../components/Amount';
@@ -52,14 +53,18 @@ const CHART_COLORS: Record<ExpenseCategory, string> = {
 
 export function StatsPage() {
   const { isAdmin } = useAuth();
-  const [data, setData] = useState<StatsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = getCached<StatsData>('stats');
+  const [data, setData] = useState<StatsData | null>(cached);
+  const [loading, setLoading] = useState(!cached);
 
   useEffect(() => {
-    setLoading(true);
+    if (!getCached('stats')) setLoading(true);
     api
       .get<StatsData>('/api/stats?months=6')
-      .then(setData)
+      .then((res) => {
+        setCached('stats', res);
+        setData(res);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);

@@ -20,6 +20,7 @@ import {
   Cell,
 } from 'recharts';
 import { api, ApiError } from '../api';
+import { getCached, invalidateCache, setCached } from '../cache';
 import type { BankInfo, Gender, LedgerEntry, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime, formatShortVND, formatVND, LEDGER_TYPE_META } from '../format';
@@ -38,9 +39,12 @@ export function MembersPage({
 }) {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
-  const [members, setMembers] = useState<Member[]>([]);
-  const [bankInfo, setBankInfo] = useState<BankInfo>({});
-  const [loading, setLoading] = useState(true);
+  const cacheKey = isAdmin ? 'members:admin' : 'members:public';
+  const cachedMembers = getCached<Member[]>(cacheKey);
+  const cachedOverview = getCached<{ bankInfo: BankInfo }>('overview');
+  const [members, setMembers] = useState<Member[]>(cachedMembers || []);
+  const [bankInfo, setBankInfo] = useState<BankInfo>(cachedOverview?.bankInfo || {});
+  const [loading, setLoading] = useState(!cachedMembers);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'ALL' | 'DEBT' | 'CREDIT' | 'EVEN'>('ALL');
   const [showAdd, setShowAdd] = useState(false);
@@ -48,7 +52,7 @@ export function MembersPage({
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!getCached(cacheKey)) setLoading(true);
     try {
       const [mRes, oRes] = await Promise.all([
         api.get<{ members: Member[] }>(isAdmin ? '/api/admin/members' : '/api/members'),
@@ -56,12 +60,14 @@ export function MembersPage({
       ]);
       setMembers(mRes.members);
       setBankInfo(oRes.bankInfo || {});
+      setCached(cacheKey, mRes.members);
+      setCached('overview', oRes);
     } catch (e: any) {
-      toast(e.message || 'Lỗi tải danh sách thành viên', 'error');
+      if (!getCached(cacheKey)) toast(e.message || 'Lỗi tải danh sách thành viên', 'error');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, toast]);
+  }, [cacheKey, isAdmin, toast]);
 
   useEffect(() => {
     load();
@@ -350,6 +356,8 @@ function MemberFormModal({
         await api.post('/api/admin/members', payload);
         toast('Đã thêm thành viên mới', 'success');
       }
+      invalidateCache('members:');
+      invalidateCache('overview');
       onSaved();
     } catch (err: any) {
       if (err instanceof ApiError && err.status === 409 && err.data?.duplicate) {

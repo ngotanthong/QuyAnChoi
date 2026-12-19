@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { getCached, invalidateCache, setCached } from '../cache';
 import type { LedgerEntry, LedgerEntryType, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime, genIdempotencyKey, LEDGER_TYPE_META } from '../format';
@@ -25,15 +26,26 @@ export function LedgerPage({
 }) {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
-  const [entries, setEntries] = useState<LedgerEntry[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState({ fundCashBalance: 0, totalReceivable: 0, totalPayable: 0, netFundEquity: 0 });
+  const cachedLedger = getCached<any>('ledger:default');
+  const cachedMembers = getCached<Member[]>('members:public');
+  const [entries, setEntries] = useState<LedgerEntry[]>(cachedLedger?.entries || []);
+  const [members, setMembers] = useState<Member[]>(cachedMembers || []);
+  const [total, setTotal] = useState(cachedLedger?.total || 0);
+  const [summary, setSummary] = useState(
+    cachedLedger
+      ? {
+          fundCashBalance: cachedLedger.fundCashBalance,
+          totalReceivable: cachedLedger.totalReceivable,
+          totalPayable: cachedLedger.totalPayable,
+          netFundEquity: cachedLedger.netFundEquity,
+        }
+      : { fundCashBalance: 0, totalReceivable: 0, totalPayable: 0, netFundEquity: 0 }
+  );
   const [cashOnly, setCashOnly] = useState(false);
   const [groupFilter, setGroupFilter] = useState<'' | 'THU' | 'CHI'>('');
   const [memberId, setMemberId] = useState('');
   const [q, setQ] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedLedger);
 
   const [showModal, setShowModal] = useState(false);
   const [presetKind, setPresetKind] = useState<SimpleKind>('THU');
@@ -43,7 +55,8 @@ export function LedgerPage({
   const [reverseReason, setReverseReason] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const isDefault = !cashOnly && !groupFilter && !memberId && !q.trim();
+    if (!isDefault || !getCached('ledger:default')) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (cashOnly) params.set('cashOnly', 'true');
@@ -65,6 +78,8 @@ export function LedgerPage({
         netFundEquity: lRes.netFundEquity,
       });
       setMembers(mRes.members);
+      if (isDefault) setCached('ledger:default', lRes);
+      setCached('members:public', mRes.members);
     } catch (e: any) {
       toast(e.message || 'Lỗi tải sổ quỹ', 'error');
     } finally {
@@ -94,6 +109,7 @@ export function LedgerPage({
     }
     try {
       await api.post(`/api/admin/ledger/${reversing.id}/reverse`, { reason: reverseReason.trim() });
+      invalidateCache();
       toast('Đã tạo bút toán hoàn tác (lịch sử gốc vẫn giữ nguyên)', 'success');
       setReversing(null);
       setReverseReason('');
@@ -387,6 +403,7 @@ function CreateLedgerModal({
       };
 
       const res = await api.post('/api/admin/ledger', payload);
+      invalidateCache();
       if (res.warnings?.length) {
         toast(res.warnings[0], 'info');
       } else {

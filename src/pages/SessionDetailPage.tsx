@@ -18,8 +18,13 @@ import {
   UserPlus,
   Share2,
   Camera,
+  Download,
 } from 'lucide-react';
 import { api } from '../api';
+import { getCached, invalidateCache, setCached } from '../cache';
+import { renderBillBlob } from '../billImage';
+// @ts-ignore pure JS calculation module shared with server
+import { calculateSessionSettlement } from '../../server/calc.js';
 import type {
   AllocationRule,
   DefaultsConfig,
@@ -53,10 +58,14 @@ export function SessionDetailPage({
 }) {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
-  const [data, setData] = useState<SessionDetailData | null>(null);
-  const [defaults, setDefaults] = useState<DefaultsConfig>({});
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `session:${sessionId}`;
+  const cachedSession = getCached<SessionDetailData>(cacheKey);
+  const cachedOv = getCached<{ defaults: DefaultsConfig }>('overview');
+  const [data, setData] = useState<SessionDetailData | null>(cachedSession);
+  const [defaults, setDefaults] = useState<DefaultsConfig>(cachedOv?.defaults || {});
+  const [loading, setLoading] = useState(!cachedSession);
   const [tab, setTab] = useState<TabId>('court');
+  const [expandedGuestIds, setExpandedGuestIds] = useState<Record<number, boolean>>({});
 
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [editingExpense, setEditingExpense] = useState<SessionExpense | null>(null);
@@ -71,7 +80,8 @@ export function SessionDetailPage({
   const [settleNote, setSettleNote] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const key = `session:${sessionId}`;
+    if (!getCached(key)) setLoading(true);
     try {
       const [sData, ov] = await Promise.all([
         api.get<SessionDetailData>(`/api/sessions/${sessionId}`),
@@ -79,8 +89,10 @@ export function SessionDetailPage({
       ]);
       setData(sData);
       setDefaults(ov.defaults || {});
+      setCached(key, sData);
+      setCached('overview', ov);
     } catch (e: any) {
-      toast(e.message || 'Không tải được buổi đánh', 'error');
+      if (!getCached(key)) toast(e.message || 'Không tải được buổi đánh', 'error');
     } finally {
       setLoading(false);
     }
@@ -118,20 +130,50 @@ export function SessionDetailPage({
   const courtMap = new Map(courtAttendance.map((r) => [r.member_id, r]));
   const foodMap = new Map(foodAttendance.map((r) => [r.member_id, r]));
 
+  const applyOptimistic = (updater: (prev: SessionDetailData) => SessionDetailData) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      const nextPreview = calculateSessionSettlement({
+        session: next.session,
+        members: next.members,
+        courtAttendance: next.courtAttendance,
+        foodAttendance: next.foodAttendance,
+        expenses: next.expenses,
+        drinkItems: next.drinkItems,
+      });
+      const updated = { ...next, preview: nextPreview };
+      setCached(cacheKey, updated);
+      return updated;
+    });
+  };
+
   const toggleMaleX2 = async () => {
     if (!canEdit) return;
+    const prevVal = session.shuttle_male_x2;
+    const nextVal = prevVal ? 0 : 1;
+    applyOptimistic((prev) => ({
+      ...prev,
+      session: { ...prev.session, shuttle_male_x2: nextVal },
+    }));
     try {
       const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}`, {
-        shuttle_male_x2: !session.shuttle_male_x2,
+        shuttle_male_x2: Boolean(nextVal),
       });
       setData(next);
-      toast(!session.shuttle_male_x2 ? 'Đã bật Nam x2 tiền cầu' : 'Đã tắt Nam x2 tiền cầu', 'success');
+      setCached(cacheKey, next);
+      invalidateCache('sessions:');
+      toast(nextVal ? 'Đã bật Nam x2 tiền cầu' : 'Đã tắt Nam x2 tiền cầu', 'success');
     } catch (e: any) {
+      applyOptimistic((prev) => ({
+        ...prev,
+        session: { ...prev.session, shuttle_male_x2: prevVal },
+      }));
       toast(e.message, 'error');
     }
   };
 
-  const updateCourt = async (
+  const updateCourt = (
     memberId: number,
     patch: {
       present: boolean;
@@ -142,39 +184,83 @@ export function SessionDetailPage({
     }
   ) => {
     if (!canEdit) return;
-    const prev = courtMap.get(memberId);
-    try {
-      const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}/attendance/court`, {
-        member_id: memberId,
-        present: patch.present,
-        guest_male_count: patch.guest_male_count ?? prev?.guest_male_count ?? 0,
-        guest_female_count: patch.guest_female_count ?? prev?.guest_female_count ?? 0,
-        guest_unspecified_count: patch.guest_unspecified_count ?? prev?.guest_unspecified_count ?? 0,
-        guest_note: patch.guest_note !== undefined ? patch.guest_note : prev?.guest_note ?? null,
+    const prevAtt = courtMap.get(memberId);
+    const payload = {
+      member_id: memberId,
+      present: patch.present,
+      guest_male_count: patch.guest_male_count ?? prevAtt?.guest_male_count ?? 0,
+      guest_female_count: patch.guest_female_count ?? prevAtt?.guest_female_count ?? 0,
+      guest_unspecified_count: patch.guest_unspecified_count ?? prevAtt?.guest_unspecified_count ?? 0,
+      guest_note: patch.guest_note !== undefined ? patch.guest_note : prevAtt?.guest_note ?? null,
+    };
+
+    // Instant 0ms UI update
+    applyOptimistic((prev) => {
+      const filtered = prev.courtAttendance.filter((r) => r.member_id !== memberId);
+      if (payload.present) {
+        filtered.push({
+          session_id: prev.session.id,
+          member_id: memberId,
+          present: 1,
+          guest_male_count: payload.guest_male_count,
+          guest_female_count: payload.guest_female_count,
+          guest_unspecified_count: payload.guest_unspecified_count,
+          guest_note: payload.guest_note,
+        });
+      }
+      return { ...prev, courtAttendance: filtered };
+    });
+
+    // Background fast save (no UI blocking)
+    api
+      .put(`/api/admin/sessions/${session.id}/attendance/court?fast=1`, payload)
+      .then(() => {
+        invalidateCache('sessions:');
+        invalidateCache('overview');
+      })
+      .catch((e: any) => {
+        toast(e.message || 'Lỗi lưu điểm danh', 'error');
+        load();
       });
-      setData(next);
-    } catch (e: any) {
-      toast(e.message, 'error');
-    }
   };
 
-  const updateFood = async (
+  const updateFood = (
     memberId: number,
     patch: { present: boolean; guest_count?: number; guest_note?: string | null }
   ) => {
     if (!canEdit) return;
-    const prev = foodMap.get(memberId);
-    try {
-      const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}/attendance/food`, {
-        member_id: memberId,
-        present: patch.present,
-        guest_count: patch.guest_count ?? prev?.guest_count ?? 0,
-        guest_note: patch.guest_note !== undefined ? patch.guest_note : prev?.guest_note ?? null,
+    const prevAtt = foodMap.get(memberId);
+    const payload = {
+      member_id: memberId,
+      present: patch.present,
+      guest_count: patch.guest_count ?? prevAtt?.guest_count ?? 0,
+      guest_note: patch.guest_note !== undefined ? patch.guest_note : prevAtt?.guest_note ?? null,
+    };
+
+    // Instant 0ms UI update
+    applyOptimistic((prev) => {
+      const filtered = prev.foodAttendance.filter((r) => r.member_id !== memberId);
+      if (payload.present) {
+        filtered.push({
+          session_id: prev.session.id,
+          member_id: memberId,
+          present: 1,
+          guest_count: payload.guest_count,
+          guest_note: payload.guest_note,
+        });
+      }
+      return { ...prev, foodAttendance: filtered };
+    });
+
+    api
+      .put(`/api/admin/sessions/${session.id}/attendance/food?fast=1`, payload)
+      .then(() => {
+        invalidateCache('sessions:');
+      })
+      .catch((e: any) => {
+        toast(e.message || 'Lỗi lưu ăn uống', 'error');
+        load();
       });
-      setData(next);
-    } catch (e: any) {
-      toast(e.message, 'error');
-    }
   };
 
   const copyCourtToFood = async () => {
@@ -218,6 +304,12 @@ export function SessionDetailPage({
         note: settleNote.trim() || undefined,
       });
       setData(next);
+      setCached(cacheKey, next);
+      invalidateCache('overview');
+      invalidateCache('sessions:');
+      invalidateCache('members:');
+      invalidateCache('ledger:');
+      invalidateCache('stats');
       setShowSettleModal(false);
       setSettleNote('');
       setTab('settlement');
@@ -237,6 +329,7 @@ export function SessionDetailPage({
       await api.delete(`/api/admin/sessions/${session.id}`, {
         reason: deleteReason.trim() || undefined,
       });
+      invalidateCache();
       toast(
         isSettled
           ? 'Đã xóa buổi đánh và hoàn tác sổ quỹ về trước khi chốt'
@@ -415,7 +508,9 @@ export function SessionDetailPage({
           const gMale = att?.guest_male_count || 0;
           const gFemale = att?.guest_female_count || 0;
           const gUnspec = att?.guest_unspecified_count || 0;
-          const headCount = present ? 1 + gMale + gFemale + gUnspec : 0;
+          const totalGuests = gMale + gFemale + gUnspec;
+          const headCount = present ? 1 + totalGuests : 0;
+          const isGuestOpen = Boolean(expandedGuestIds[m.id]);
 
           return (
             <div
@@ -424,12 +519,12 @@ export function SessionDetailPage({
                 present ? 'border-primary/35 bg-accent/25' : 'border-border bg-card'
               }`}
             >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   disabled={!canEdit}
                   onClick={() => updateCourt(m.id, { present: !present })}
-                  className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default cursor-pointer"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
                 >
                   <input
                     type="checkbox"
@@ -444,63 +539,79 @@ export function SessionDetailPage({
                       <span>{m.gender === 'MALE' ? 'Nam' : 'Nữ'}</span>
                       {present && Boolean(session.shuttle_male_x2) && (
                         <span className="text-primary font-medium">
-                          · {(m.gender === 'MALE' ? 2 : 1) + gMale * 2 + gFemale + gUnspec} phần cầu
+                          · {(m.gender === 'MALE' ? 2 : 1) + gMale * 2 + gFemale + gUnspec} phần
                         </span>
                       )}
                     </div>
                   </div>
                 </button>
 
-                {present && <Badge tone="primary">{headCount} người</Badge>}
+                {present && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedGuestIds((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                        }
+                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium cursor-pointer ${
+                          isGuestOpen || totalGuests > 0
+                            ? 'border-primary/40 bg-primary/10 text-primary'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>{totalGuests > 0 ? `+${totalGuests}` : 'Khách'}</span>
+                      </button>
+                    )}
+                    <Badge tone="primary">{headCount}ng</Badge>
+                  </div>
+                )}
               </div>
 
-              {/* Guest controls (+ / -) with gender split */}
-              {present && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5 pl-1">
-                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mr-1">
-                    <UserPlus className="h-3.5 w-3.5" /> Khách dẫn theo:
-                  </span>
-
-                  <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
-                    <span className="px-1 text-xs font-medium text-foreground">Nam</span>
+              {/* Single-line compact guest controls (hidden by default until toggled) */}
+              {present && (isGuestOpen || gUnspec > 0) && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                  <div className="flex items-center gap-1">
+                    <span className="text-xs font-medium text-foreground">Nam</span>
                     {canEdit && (
                       <button
                         type="button"
                         onClick={() => updateCourt(m.id, { present: true, guest_male_count: Math.max(0, gMale - 1) })}
-                        className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    <span className="w-6 text-center font-mono text-sm font-semibold">{gMale}</span>
+                    <span className="w-5 text-center font-mono text-sm font-semibold">{gMale}</span>
                     {canEdit && (
                       <button
                         type="button"
                         onClick={() => updateCourt(m.id, { present: true, guest_male_count: gMale + 1 })}
-                        className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
-                    <span className="px-1 text-xs font-medium text-foreground">Nữ</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-xs font-medium text-foreground">Nữ</span>
                     {canEdit && (
                       <button
                         type="button"
                         onClick={() => updateCourt(m.id, { present: true, guest_female_count: Math.max(0, gFemale - 1) })}
-                        className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    <span className="w-6 text-center font-mono text-sm font-semibold">{gFemale}</span>
+                    <span className="w-5 text-center font-mono text-sm font-semibold">{gFemale}</span>
                     {canEdit && (
                       <button
                         type="button"
                         onClick={() => updateCourt(m.id, { present: true, guest_female_count: gFemale + 1 })}
-                        className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -508,8 +619,8 @@ export function SessionDetailPage({
                   </div>
 
                   {gUnspec > 0 && (
-                    <div className="flex items-center gap-1 rounded-lg border border-negative/40 bg-negative-soft px-2 py-1 text-xs text-negative">
-                      <span>Chưa rõ: {gUnspec}</span>
+                    <div className="flex items-center gap-1 rounded-md border border-negative/40 bg-negative-soft px-1.5 py-0.5 text-[11px] text-negative">
+                      <span>?{gUnspec}</span>
                       {canEdit && (
                         <>
                           <button
@@ -521,9 +632,9 @@ export function SessionDetailPage({
                                 guest_male_count: gMale + 1,
                               })
                             }
-                            className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground border border-border cursor-pointer"
+                            className="rounded bg-card px-1 font-medium text-foreground border border-border cursor-pointer"
                           >
-                            →Nam
+                            N
                           </button>
                           <button
                             type="button"
@@ -534,9 +645,9 @@ export function SessionDetailPage({
                                 guest_female_count: gFemale + 1,
                               })
                             }
-                            className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground border border-border cursor-pointer"
+                            className="rounded bg-card px-1 font-medium text-foreground border border-border cursor-pointer"
                           >
-                            →Nữ
+                            Nữ
                           </button>
                         </>
                       )}
@@ -1124,14 +1235,14 @@ export function SessionDetailPage({
         </div>
       </Modal>
 
-      {/* Screenshot-ready Share Summary Modal (auto-opens after settling) */}
+      {/* Full-screen Bill Modal (auto-opens after settling) */}
       {isSettled && (
         <Modal
           open={showShareModal}
           onClose={() => setShowShareModal(false)}
-          title="Bảng tổng hợp gửi nhóm"
-          subtitle="Chụp màn hình bảng này hoặc bấm Sao chép để gửi vào nhóm Zalo / Messenger."
-          maxWidth="max-w-xl"
+          title="Bill tổng hợp"
+          maxWidth="max-w-md"
+          fullScreenOnMobile
         >
           <ShareSummaryCard data={data} compact />
         </Modal>
@@ -1166,152 +1277,177 @@ function ShareSummaryCard({
   const { toast } = useToast();
   const { session, expenses, preview, members } = data;
   const memberBalanceMap = new Map(members.map((m) => [m.id, m.current_balance ?? 0]));
+  const [exporting, setExporting] = useState(false);
 
-  const copyText = async () => {
-    const lines: string[] = [];
-    lines.push(`🏸 TỔNG HỢP: ${session.title} (${formatWeekdayDate(session.play_date)})`);
-    lines.push(`👥 ${preview.counts.totalPlayers} người đánh · ${preview.counts.totalDiners} người ăn${session.shuttle_male_x2 ? ' · Nam x2 cầu' : ''}`);
-    lines.push('');
-    lines.push('💸 CÁC KHOẢN CHI HÔM NAY:');
-    for (const exp of expenses) {
-      const payer = exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ chi';
-      const noteText = exp.note ? ` (${exp.note})` : '';
-      lines.push(`- ${CATEGORY_META[exp.category].label}${noteText}: ${formatVND(exp.amount)} [${payer}]`);
-    }
-    lines.push(`👉 Tổng chi: ${formatVND(preview.totals.totalExpense)}`);
-    lines.push('');
-    lines.push('📋 CHI TIẾT TỪNG NGƯỜI (NỘP THÊM / CÒN DƯ):');
-    for (const l of preview.lines) {
-      const bal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
-      const status =
-        bal < 0
-          ? `Nộp thêm ${formatVND(-bal)}`
-          : bal > 0
-          ? `Còn dư +${formatVND(bal)}`
-          : 'Đủ (0₫)';
-      const guestNote =
-        l.courtHeadCount > 1 ? ` (${l.courtHeadCount} người)` : '';
-      lines.push(`• ${l.name}${guestNote}: buổi này ${formatVND(l.netDelta, { signed: true })} → ${status}`);
-    }
-
+  const copyImage = async () => {
+    setExporting(true);
     try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      toast('Đã sao chép bảng tổng hợp để dán vào nhóm!', 'success');
-    } catch {
-      toast('Không sao chép được', 'error');
+      const blob = await renderBillBlob(data);
+      const canClipboardImage =
+        typeof ClipboardItem !== 'undefined' &&
+        Boolean(navigator.clipboard?.write);
+
+      if (canClipboardImage) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast('Đã sao chép ảnh Bill! Dán thẳng vào Zalo / Messenger.', 'success');
+          return;
+        } catch {
+          // iOS Safari may block async clipboard.write after await; fall through to share/download
+        }
+      }
+
+      const file = new File([blob], `bill-${session.code}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `Bill ${session.title}` });
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bill-${session.code}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Đã tải ảnh Bill về máy!', 'success');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') {
+        toast(e.message || 'Không xuất được ảnh Bill', 'error');
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const downloadImage = async () => {
+    setExporting(true);
+    try {
+      const blob = await renderBillBlob(data);
+      const file = new File([blob], `bill-${session.code}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `Bill ${session.title}` });
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bill-${session.code}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('Đã tải ảnh Bill về máy!', 'success');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') {
+        toast(e.message || 'Không tải được ảnh Bill', 'error');
+      }
+    } finally {
+      setExporting(false);
     }
   };
 
   return (
-    <Card className={`${compact ? 'border-0 shadow-none' : 'border-primary/30 p-4'} space-y-4`}>
+    <Card className={`${compact ? 'border-0 shadow-none' : 'border-primary/30 p-4'} space-y-3`}>
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-primary">
-              <Camera className="h-4 w-4" /> Bảng tổng hợp gửi nhóm
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Chụp nhanh màn hình hoặc sao chép gửi vào nhóm Zalo / Messenger.
-            </p>
-          </div>
-          <div className="flex gap-1.5">
-            <Button size="sm" variant="outline" onClick={copyText}>
-              <Share2 className="h-3.5 w-3.5" /> Sao chép
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-1.5 text-sm font-bold text-primary">
+            <Camera className="h-4 w-4" /> Bill tổng hợp
+          </h2>
+          {onOpenFullModal && (
+            <Button size="sm" onClick={onOpenFullModal}>
+              <Camera className="h-3.5 w-3.5" /> Mở Bill full màn hình
             </Button>
-            {onOpenFullModal && (
-              <Button size="sm" onClick={onOpenFullModal}>
-                <Camera className="h-3.5 w-3.5" /> Phóng to chụp
-              </Button>
-            )}
-          </div>
+          )}
         </div>
       )}
 
-      {/* Printable / Screenshotable Box */}
-      <div className="rounded-xl border border-border bg-card p-3.5 space-y-3 text-xs">
-        <div className="border-b border-border pb-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-sm font-bold text-foreground">🏸 {session.title}</p>
-              <p className="text-[11px] text-muted-foreground">
-                {formatWeekdayDate(session.play_date)}
-                {session.location ? ` · ${session.location}` : ''}
-              </p>
-            </div>
-            <div className="text-right">
-              <Badge tone="primary">{preview.counts.totalPlayers} đánh</Badge>
-              {preview.counts.totalDiners > 0 && (
-                <Badge tone="positive" className="ml-1">{preview.counts.totalDiners} ăn</Badge>
-              )}
-            </div>
+      {/* Receipt / Bill Style Card */}
+      <div className="mx-auto w-full max-w-md overflow-hidden rounded-xl border border-border bg-white text-neutral-900 shadow-xs">
+        <div className="h-1.5 w-full bg-primary" />
+        <div className="p-4 space-y-3 text-xs">
+          {/* Header */}
+          <div className="text-center border-b border-dashed border-neutral-300 pb-3">
+            <p className="text-base font-extrabold tracking-tight text-neutral-900 uppercase">
+              {session.title}
+            </p>
+            <p className="mt-0.5 text-[11px] text-neutral-500">
+              {formatWeekdayDate(session.play_date)} · {preview.counts.totalPlayers} đánh
+              {preview.counts.totalDiners > 0 ? ` · ${preview.counts.totalDiners} ăn` : ''}
+              {session.shuttle_male_x2 ? ' · Nam x2' : ''}
+            </p>
           </div>
-        </div>
 
-        {/* 1. Expenses today */}
-        <div className="space-y-1.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Các khoản chi hôm nay
-          </p>
-          {expenses.map((exp) => (
-            <div key={exp.id} className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="font-medium text-foreground">{CATEGORY_META[exp.category].label}</span>
-                {exp.note && <span className="text-muted-foreground"> ({exp.note})</span>}
-                <span className="ml-1.5 text-[11px] text-muted-foreground">
-                  · {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ chi'}
+          {/* 1. Expenses today */}
+          <div className="space-y-1.5 border-b border-dashed border-neutral-300 pb-3">
+            {expenses.map((exp) => (
+              <div key={exp.id} className="flex items-center justify-between gap-2">
+                <span className="truncate text-neutral-700">
+                  <strong className="text-neutral-900">{CATEGORY_META[exp.category].label}</strong>
+                  {exp.note ? ` (${exp.note})` : ''}
+                  <span className="text-neutral-400">
+                    {' '}· {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ'}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono font-semibold text-neutral-900">
+                  {formatVND(exp.amount)}
                 </span>
               </div>
-              <Amount value={exp.amount} className="shrink-0 font-semibold text-foreground" />
+            ))}
+            <div className="flex items-center justify-between border-t border-dashed border-neutral-200 pt-1.5 text-sm font-bold text-neutral-900">
+              <span>TỔNG CHI</span>
+              <span className="font-mono">{formatVND(preview.totals.totalExpense)}</span>
             </div>
-          ))}
-          <div className="flex items-center justify-between border-t border-dashed border-border pt-1.5 font-bold text-foreground">
-            <span>Tổng chi buổi</span>
-            <Amount value={preview.totals.totalExpense} />
           </div>
-        </div>
 
-        {/* 2. Per-member summary: Pay more vs Remaining */}
-        <div className="space-y-1.5 border-t border-border pt-2.5">
-          <div className="grid grid-cols-12 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <span className="col-span-5">Thành viên</span>
-            <span className="col-span-3 text-right">Buổi này</span>
-            <span className="col-span-4 text-right">Nộp / Còn dư</span>
-          </div>
-          <div className="divide-y divide-border/60">
-            {preview.lines.map((l) => {
-              const curBal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
-              return (
-                <div key={l.memberId} className="grid grid-cols-12 items-center py-1.5">
-                  <div className="col-span-5 min-w-0 pr-1">
-                    <p className="truncate font-semibold text-foreground">{l.name}</p>
-                    {l.courtHeadCount > 1 && (
-                      <p className="text-[10px] text-muted-foreground">{l.courtHeadCount} người</p>
-                    )}
+          {/* 2. Per-member summary */}
+          <div className="space-y-1">
+            <div className="grid grid-cols-12 pb-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+              <span className="col-span-5">Thành viên</span>
+              <span className="col-span-3 text-right">Buổi này</span>
+              <span className="col-span-4 text-right">Nộp / Còn dư</span>
+            </div>
+            <div className="divide-y divide-neutral-100">
+              {preview.lines.map((l) => {
+                const curBal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
+                return (
+                  <div key={l.memberId} className="grid grid-cols-12 items-center py-1.5">
+                    <div className="col-span-5 min-w-0 pr-1 font-semibold text-neutral-900 truncate">
+                      {l.name}
+                      {l.courtHeadCount > 1 && (
+                        <span className="ml-1 text-[10px] font-normal text-neutral-500">({l.courtHeadCount})</span>
+                      )}
+                    </div>
+                    <div
+                      className={`col-span-3 text-right font-mono text-[11px] ${
+                        l.netDelta > 0 ? 'text-emerald-600' : l.netDelta < 0 ? 'text-red-600' : 'text-neutral-400'
+                      }`}
+                    >
+                      {formatVND(l.netDelta, { signed: true })}
+                    </div>
+                    <div className="col-span-4 text-right font-mono font-bold">
+                      {curBal < 0 ? (
+                        <span className="text-red-600">Nộp {formatVND(-curBal)}</span>
+                      ) : curBal > 0 ? (
+                        <span className="text-emerald-600">Dư +{formatVND(curBal)}</span>
+                      ) : (
+                        <span className="text-neutral-400">Đủ (0₫)</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="col-span-3 text-right">
-                    <Amount value={l.netDelta} signed colored className="text-[11px]" />
-                  </div>
-                  <div className="col-span-4 text-right font-bold">
-                    {curBal < 0 ? (
-                      <span className="text-negative">Nộp {formatVND(-curBal)}</span>
-                    ) : curBal > 0 ? (
-                      <span className="text-positive">Dư +{formatVND(curBal)}</span>
-                    ) : (
-                      <span className="text-muted-foreground">Đủ (0₫)</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
-      {compact && (
-        <Button className="w-full" onClick={copyText}>
-          <Share2 className="h-4 w-4" /> Sao chép nội dung gửi nhóm
+      {/* Action Buttons: Copy Image & Download/Share Image */}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="outline" onClick={copyImage} disabled={exporting}>
+          <Share2 className="h-4 w-4" /> {exporting ? 'Đang tạo...' : 'Sao chép ảnh'}
         </Button>
-      )}
+        <Button onClick={downloadImage} disabled={exporting}>
+          <Download className="h-4 w-4" /> {exporting ? 'Đang tạo...' : 'Tải ảnh Bill'}
+        </Button>
+      </div>
     </Card>
   );
 }

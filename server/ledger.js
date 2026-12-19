@@ -37,29 +37,38 @@ export async function getSettings(db) {
 }
 
 export async function getFundSummary(db) {
-  const cashRow = await db.get(`
-    SELECT COALESCE(SUM(fund_cash_delta), 0) AS cash_balance
-    FROM ledger_entries
-  `);
+  const [cashRow, rawMembers, netEquityRow, counts] = await Promise.all([
+    db.get(`SELECT COALESCE(SUM(fund_cash_delta), 0) AS cash_balance FROM ledger_entries`),
+    db.all(`
+      SELECT
+        m.id,
+        m.name,
+        m.nickname,
+        m.phone,
+        m.gender,
+        m.is_active,
+        m.avatar_color,
+        COALESCE(SUM(l.member_balance_delta), 0) AS balance,
+        COALESCE(SUM(CASE WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount ELSE 0 END), 0) AS total_contributed,
+        COALESCE(SUM(CASE WHEN l.entry_type = 'MEMBER_ADVANCE' THEN l.amount ELSE 0 END), 0) AS total_advanced,
+        COALESCE(SUM(CASE WHEN l.entry_type = 'MEMBER_REFUND' THEN l.amount ELSE 0 END), 0) AS total_refunded
+      FROM members m
+      LEFT JOIN ledger_entries l ON l.member_id = m.id
+      GROUP BY m.id
+      ORDER BY m.is_active DESC, balance ASC, m.name ASC
+    `),
+    db.get(`SELECT COALESCE(SUM(fund_cash_delta - member_balance_delta), 0) AS net_equity FROM ledger_entries`),
+    db.get(`
+      SELECT
+        (SELECT COUNT(*) FROM members WHERE is_active = 1) AS active_members,
+        (SELECT COUNT(*) FROM sessions WHERE is_deleted = 0) AS total_sessions,
+        (SELECT COUNT(*) FROM sessions WHERE status = 'SETTLED' AND is_deleted = 0) AS settled_sessions,
+        (SELECT COUNT(*) FROM sessions WHERE status = 'DRAFT' AND is_deleted = 0) AS draft_sessions,
+        (SELECT COUNT(*) FROM ledger_entries) AS ledger_count
+    `),
+  ]);
 
-  const memberBalances = (await db.all(`
-    SELECT
-      m.id,
-      m.name,
-      m.nickname,
-      m.phone,
-      m.gender,
-      m.is_active,
-      m.avatar_color,
-      COALESCE(SUM(l.member_balance_delta), 0) AS balance,
-      COALESCE(SUM(CASE WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount ELSE 0 END), 0) AS total_contributed,
-      COALESCE(SUM(CASE WHEN l.entry_type = 'MEMBER_ADVANCE' THEN l.amount ELSE 0 END), 0) AS total_advanced,
-      COALESCE(SUM(CASE WHEN l.entry_type = 'MEMBER_REFUND' THEN l.amount ELSE 0 END), 0) AS total_refunded
-    FROM members m
-    LEFT JOIN ledger_entries l ON l.member_id = m.id
-    GROUP BY m.id
-    ORDER BY m.is_active DESC, balance ASC, m.name ASC
-  `)).map((m) => ({
+  const memberBalances = rawMembers.map((m) => ({
     ...m,
     id: Number(m.id),
     is_active: Number(m.is_active),
@@ -83,20 +92,6 @@ export async function getFundSummary(db) {
       creditorsCount += 1;
     }
   }
-
-  const netEquityRow = await db.get(`
-    SELECT COALESCE(SUM(fund_cash_delta - member_balance_delta), 0) AS net_equity
-    FROM ledger_entries
-  `);
-
-  const counts = await db.get(`
-    SELECT
-      (SELECT COUNT(*) FROM members WHERE is_active = 1) AS active_members,
-      (SELECT COUNT(*) FROM sessions WHERE is_deleted = 0) AS total_sessions,
-      (SELECT COUNT(*) FROM sessions WHERE status = 'SETTLED' AND is_deleted = 0) AS settled_sessions,
-      (SELECT COUNT(*) FROM sessions WHERE status = 'DRAFT' AND is_deleted = 0) AS draft_sessions,
-      (SELECT COUNT(*) FROM ledger_entries) AS ledger_count
-  `);
 
   return {
     fundCashBalance: Number(cashRow?.cash_balance || 0),
@@ -306,39 +301,69 @@ export async function deleteSessionAtomic(db, { sessionId, actor, reason = null,
 export async function loadSessionFullData(db, sessionId) {
   const session = await db.get('SELECT * FROM sessions WHERE id = ? AND is_deleted = 0', sessionId);
   if (!session) return null;
-  const deleteCheck = await checkSessionDeletable(db, session);
 
-  const members = (await db.all(`
-    SELECT m.*, COALESCE(SUM(l.member_balance_delta), 0) AS current_balance
-    FROM members m
-    LEFT JOIN ledger_entries l ON l.member_id = m.id
-    GROUP BY m.id
-    ORDER BY m.is_active DESC, m.name ASC
-  `)).map((m) => ({
+  const [
+    deleteCheck,
+    rawMembers,
+    courtAttendance,
+    foodAttendance,
+    expenses,
+    drinkItems,
+    rawSettlements,
+    allSettlementLines,
+    ledgerEntries,
+  ] = await Promise.all([
+    checkSessionDeletable(db, session),
+    db.all(`
+      SELECT m.*, COALESCE(SUM(l.member_balance_delta), 0) AS current_balance
+      FROM members m
+      LEFT JOIN ledger_entries l ON l.member_id = m.id
+      GROUP BY m.id
+      ORDER BY m.is_active DESC, m.name ASC
+    `),
+    db.all('SELECT * FROM session_court_attendance WHERE session_id = ?', sessionId),
+    db.all('SELECT * FROM session_food_attendance WHERE session_id = ?', sessionId),
+    db.all(
+      `SELECT e.*, m.name AS payer_member_name
+       FROM session_expenses e
+       LEFT JOIN members m ON m.id = e.payer_member_id
+       WHERE e.session_id = ?
+       ORDER BY e.id ASC`,
+      sessionId
+    ),
+    db.all(
+      `SELECT d.*, m.name AS member_name
+       FROM session_drink_items d
+       LEFT JOIN members m ON m.id = d.member_id
+       WHERE d.session_id = ?
+       ORDER BY d.id ASC`,
+      sessionId
+    ),
+    db.all('SELECT * FROM session_settlements WHERE session_id = ? ORDER BY version DESC', sessionId),
+    db.all(
+      `SELECT l.*, m.name AS member_name, m.gender AS member_gender, m.avatar_color
+       FROM session_settlement_lines l
+       LEFT JOIN members m ON m.id = l.member_id
+       WHERE l.session_id = ?
+       ORDER BY m.name ASC`,
+      sessionId
+    ),
+    db.all(
+      `SELECT l.*, m.name AS member_name
+       FROM ledger_entries l
+       LEFT JOIN members m ON m.id = l.member_id
+       WHERE l.session_id = ?
+       ORDER BY l.id DESC`,
+      sessionId
+    ),
+  ]);
+
+  const members = rawMembers.map((m) => ({
     ...m,
     id: Number(m.id),
     is_active: Number(m.is_active),
     current_balance: Number(m.current_balance || 0),
   }));
-
-  const courtAttendance = await db.all('SELECT * FROM session_court_attendance WHERE session_id = ?', sessionId);
-  const foodAttendance = await db.all('SELECT * FROM session_food_attendance WHERE session_id = ?', sessionId);
-  const expenses = await db.all(
-    `SELECT e.*, m.name AS payer_member_name
-     FROM session_expenses e
-     LEFT JOIN members m ON m.id = e.payer_member_id
-     WHERE e.session_id = ?
-     ORDER BY e.id ASC`,
-    sessionId
-  );
-  const drinkItems = await db.all(
-    `SELECT d.*, m.name AS member_name
-     FROM session_drink_items d
-     LEFT JOIN members m ON m.id = d.member_id
-     WHERE d.session_id = ?
-     ORDER BY d.id ASC`,
-    sessionId
-  );
 
   const preview = calculateSessionSettlement({
     session,
@@ -349,38 +374,21 @@ export async function loadSessionFullData(db, sessionId) {
     drinkItems,
   });
 
-  const rawSettlements = await db.all(
-    'SELECT * FROM session_settlements WHERE session_id = ? ORDER BY version DESC',
-    sessionId
-  );
-  const settlements = [];
-  for (const s of rawSettlements) {
-    const rawLines = await db.all(
-      `SELECT l.*, m.name AS member_name, m.gender AS member_gender, m.avatar_color
-       FROM session_settlement_lines l
-       LEFT JOIN members m ON m.id = l.member_id
-       WHERE l.settlement_id = ?
-       ORDER BY m.name ASC`,
-      s.id
-    );
-    settlements.push({
-      ...s,
-      summary: JSON.parse(s.summary_json || '{}'),
-      lines: rawLines.map((line) => ({
-        ...line,
-        breakdown: JSON.parse(line.breakdown_json || '{}'),
-      })),
+  const linesBySettlement = new Map();
+  for (const line of allSettlementLines) {
+    const sid = Number(line.settlement_id);
+    if (!linesBySettlement.has(sid)) linesBySettlement.set(sid, []);
+    linesBySettlement.get(sid).push({
+      ...line,
+      breakdown: JSON.parse(line.breakdown_json || '{}'),
     });
   }
 
-  const ledgerEntries = await db.all(
-    `SELECT l.*, m.name AS member_name
-     FROM ledger_entries l
-     LEFT JOIN members m ON m.id = l.member_id
-     WHERE l.session_id = ?
-     ORDER BY l.id DESC`,
-    sessionId
-  );
+  const settlements = rawSettlements.map((s) => ({
+    ...s,
+    summary: JSON.parse(s.summary_json || '{}'),
+    lines: linesBySettlement.get(Number(s.id)) || [],
+  }));
 
   return {
     session,

@@ -22,6 +22,7 @@ import {
   Cell,
 } from 'recharts';
 import { api } from '../api';
+import { getCached, setCached } from '../cache';
 import type { OverviewData } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatShortVND, formatVND, formatWeekdayDate, LEDGER_TYPE_META } from '../format';
@@ -40,23 +41,25 @@ export function DashboardPage({
   onQuickAction: (action: 'new-session' | 'new-contribution' | 'new-refund') => void;
 }) {
   const { isAdmin } = useAuth();
-  const [data, setData] = useState<OverviewData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = getCached<OverviewData>('overview');
+  const [data, setData] = useState<OverviewData | null>(cached);
+  const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    if (!getCached('overview')) setLoading(true);
     api
       .get<OverviewData>('/api/overview')
       .then((res) => {
+        setCached('overview', res);
         if (active) {
           setData(res);
           setError('');
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active && !getCached('overview')) setError(e.message);
       })
       .finally(() => {
         if (active) setLoading(false);
