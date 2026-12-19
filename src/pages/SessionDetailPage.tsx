@@ -1,0 +1,1978 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Users,
+  Utensils,
+  Receipt,
+  Calculator,
+  Minus,
+  Plus,
+  Trash2,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
+  Droplets,
+  History,
+  FileEdit,
+  Copy,
+  UserPlus,
+  Share2,
+  Camera,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  AllocationRule,
+  DefaultsConfig,
+  ExpenseCategory,
+  Member,
+  PayerType,
+  SessionDetailData,
+  SessionExpense,
+} from '../types';
+import { useAuth } from '../context/AuthContext';
+import {
+  ALLOCATION_RULE_LABELS,
+  CATEGORY_META,
+  formatDateTime,
+  formatVND,
+  formatWeekdayDate,
+} from '../format';
+import { Amount } from '../components/Amount';
+import { Avatar, Badge, Button, Card, Field, Input, Modal, MoneyInput, Select, Textarea, useToast } from '../components/ui';
+
+type TabId = 'court' | 'food' | 'expenses' | 'settlement';
+
+export function SessionDetailPage({
+  sessionId,
+  onBack,
+  onOpenMember,
+}: {
+  sessionId: number;
+  onBack: () => void;
+  onOpenMember: (id: number) => void;
+}) {
+  const { isAdmin } = useAuth();
+  const { toast } = useToast();
+  const [data, setData] = useState<SessionDetailData | null>(null);
+  const [defaults, setDefaults] = useState<DefaultsConfig>({});
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<TabId>('court');
+
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<SessionExpense | null>(null);
+  const [showDrinkModal, setShowDrinkModal] = useState(false);
+  const [showSettleModal, setShowSettleModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showAdjustModal, setShowAdjustModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [settleNote, setSettleNote] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [sData, ov] = await Promise.all([
+        api.get<SessionDetailData>(`/api/sessions/${sessionId}`),
+        api.get<{ defaults: DefaultsConfig }>('/api/overview'),
+      ]);
+      setData(sData);
+      setDefaults(ov.defaults || {});
+    } catch (e: any) {
+      toast(e.message || 'Không tải được buổi đánh', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, toast]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading && !data) {
+    return (
+      <div className="space-y-3">
+        <Card className="h-24 animate-pulse bg-muted/50" />
+        <Card className="h-64 animate-pulse bg-muted/50" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <Card className="p-6 text-center">
+        <p className="text-sm text-muted-foreground">Không tìm thấy buổi đánh.</p>
+        <Button variant="outline" className="mt-3" onClick={onBack}>
+          Quay lại
+        </Button>
+      </Card>
+    );
+  }
+
+  const { session, members, courtAttendance, foodAttendance, expenses, drinkItems, preview, settlements } = data;
+  const isSettled = session.status === 'SETTLED';
+  const canEdit = isAdmin && !isSettled;
+  const activeMembers = members.filter((m) => m.is_active === 1 || courtAttendance.some((a) => a.member_id === m.id) || foodAttendance.some((a) => a.member_id === m.id));
+
+  const courtMap = new Map(courtAttendance.map((r) => [r.member_id, r]));
+  const foodMap = new Map(foodAttendance.map((r) => [r.member_id, r]));
+
+  const toggleMaleX2 = async () => {
+    if (!canEdit) return;
+    try {
+      const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}`, {
+        shuttle_male_x2: !session.shuttle_male_x2,
+      });
+      setData(next);
+      toast(!session.shuttle_male_x2 ? 'Đã bật Nam x2 tiền cầu' : 'Đã tắt Nam x2 tiền cầu', 'success');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const updateCourt = async (
+    memberId: number,
+    patch: {
+      present: boolean;
+      guest_male_count?: number;
+      guest_female_count?: number;
+      guest_unspecified_count?: number;
+      guest_note?: string | null;
+    }
+  ) => {
+    if (!canEdit) return;
+    const prev = courtMap.get(memberId);
+    try {
+      const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}/attendance/court`, {
+        member_id: memberId,
+        present: patch.present,
+        guest_male_count: patch.guest_male_count ?? prev?.guest_male_count ?? 0,
+        guest_female_count: patch.guest_female_count ?? prev?.guest_female_count ?? 0,
+        guest_unspecified_count: patch.guest_unspecified_count ?? prev?.guest_unspecified_count ?? 0,
+        guest_note: patch.guest_note !== undefined ? patch.guest_note : prev?.guest_note ?? null,
+      });
+      setData(next);
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const updateFood = async (
+    memberId: number,
+    patch: { present: boolean; guest_count?: number; guest_note?: string | null }
+  ) => {
+    if (!canEdit) return;
+    const prev = foodMap.get(memberId);
+    try {
+      const next = await api.put<SessionDetailData>(`/api/admin/sessions/${session.id}/attendance/food`, {
+        member_id: memberId,
+        present: patch.present,
+        guest_count: patch.guest_count ?? prev?.guest_count ?? 0,
+        guest_note: patch.guest_note !== undefined ? patch.guest_note : prev?.guest_note ?? null,
+      });
+      setData(next);
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const copyCourtToFood = async () => {
+    if (!canEdit) return;
+    try {
+      const next = await api.post<SessionDetailData>(`/api/admin/sessions/${session.id}/attendance/copy-court-to-food`);
+      setData(next);
+      toast('Đã sao chép danh sách sân sang ăn uống (vẫn chỉnh độc lập được)', 'success');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const deleteExpense = async (exp: SessionExpense) => {
+    if (!canEdit) return;
+    if (!window.confirm(`Xóa khoản chi "${exp.title}" (${formatVND(exp.amount)})?`)) return;
+    try {
+      const next = await api.delete<SessionDetailData>(`/api/admin/sessions/${session.id}/expenses/${exp.id}`);
+      setData(next);
+      toast('Đã xóa khoản chi', 'success');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const deleteDrink = async (drinkId: number) => {
+    if (!canEdit) return;
+    try {
+      const next = await api.delete<SessionDetailData>(`/api/admin/sessions/${session.id}/drinks/${drinkId}`);
+      setData(next);
+      toast('Đã xóa mục nước uống', 'success');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    }
+  };
+
+  const handleSettle = async () => {
+    setSettling(true);
+    try {
+      const next = await api.post<SessionDetailData>(`/api/admin/sessions/${session.id}/settle`, {
+        note: settleNote.trim() || undefined,
+      });
+      setData(next);
+      setShowSettleModal(false);
+      setSettleNote('');
+      setTab('settlement');
+      setShowShareModal(true);
+      toast('Đã chốt quyết toán và ghi sổ quỹ thành công!', 'success');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    } finally {
+      setSettling(false);
+    }
+  };
+
+  const handleDeleteSession = async () => {
+    if (!isAdmin) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/api/admin/sessions/${session.id}`, {
+        reason: deleteReason.trim() || undefined,
+      });
+      toast(
+        isSettled
+          ? 'Đã xóa buổi đánh và hoàn tác sổ quỹ về trước khi chốt'
+          : 'Đã xóa buổi nháp',
+        'success'
+      );
+      setShowDeleteModal(false);
+      onBack();
+    } catch (e: any) {
+      toast(e.message, 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const tabs: { id: TabId; label: string; icon: React.ReactNode; badge?: string }[] = [
+    { id: 'court', label: 'Sân cầu', icon: <Users className="h-4 w-4" />, badge: String(preview.counts.totalPlayers) },
+    { id: 'food', label: 'Ăn uống', icon: <Utensils className="h-4 w-4" />, badge: String(preview.counts.totalDiners) },
+    { id: 'expenses', label: 'Chi phí', icon: <Receipt className="h-4 w-4" />, badge: String(expenses.length) },
+    { id: 'settlement', label: 'Quyết toán', icon: <Calculator className="h-4 w-4" /> },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" /> Danh sách buổi
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          {isAdmin && isSettled && (
+            <Button variant="outline" size="sm" onClick={() => setShowAdjustModal(true)}>
+              <FileEdit className="h-4 w-4" /> Điều chỉnh sau chốt
+            </Button>
+          )}
+          {isAdmin && data.canDelete !== false && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setDeleteReason('');
+                setShowDeleteModal(true);
+              }}
+              className="text-negative hover:bg-negative-soft"
+            >
+              <Trash2 className="h-4 w-4" /> Xóa buổi
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Summary Banner */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={isSettled ? 'primary' : 'warning'}>
+                {isSettled ? (
+                  <>
+                    <Lock className="h-3 w-3" /> Đã chốt v{session.settlement_version}
+                  </>
+                ) : (
+                  'Đang mở (Nháp)'
+                )}
+              </Badge>
+              {Boolean(session.shuttle_male_x2) && <Badge tone="warning">Nam x2 tiền cầu</Badge>}
+            </div>
+            <h1 className="text-lg font-bold text-foreground sm:text-xl">{session.title}</h1>
+            <p className="text-xs text-muted-foreground">
+              {formatWeekdayDate(session.play_date)}
+              {session.start_time ? ` · ${session.start_time}${session.end_time ? `–${session.end_time}` : ''}` : ''}
+              {session.location ? ` · ${session.location}` : ''}
+              {` · ${session.court_count} sân`}
+            </p>
+          </div>
+          <div className="text-left sm:text-right">
+            <p className="text-xs text-muted-foreground">Tổng chi phí buổi</p>
+            <Amount value={preview.totals.totalExpense} className="text-xl font-bold text-foreground" />
+          </div>
+        </div>
+
+        {/* Nam x2 Switch */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">Chế độ Nam x2 tiền cầu</p>
+            <p className="text-xs text-muted-foreground">
+              {session.shuttle_male_x2
+                ? 'Đang bật: Nam 2 phần, Nữ 1 phần (chỉ áp dụng cho tiền cầu). Tiền sân chia đều.'
+                : 'Đang tắt: Tiền cầu chia đều theo số người đánh.'}
+            </p>
+          </div>
+          {canEdit ? (
+            <button
+              onClick={toggleMaleX2}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors cursor-pointer ${
+                session.shuttle_male_x2 ? 'bg-primary' : 'bg-border'
+              }`}
+              role="switch"
+              aria-checked={Boolean(session.shuttle_male_x2)}
+            >
+              <span
+                className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  session.shuttle_male_x2 ? 'translate-x-5' : ''
+                }`}
+              />
+            </button>
+          ) : (
+            <Badge tone={session.shuttle_male_x2 ? 'primary' : 'neutral'}>
+              {session.shuttle_male_x2 ? 'Bật' : 'Tắt'}
+            </Badge>
+          )}
+        </div>
+
+        {isAdmin && isSettled && data.canDelete === false && data.deleteBlockedReason && (
+          <div className="mt-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+            {data.deleteBlockedReason}
+          </div>
+        )}
+
+        {preview.errors.length > 0 && (
+          <div className="mt-3 space-y-1 rounded-xl border border-negative/30 bg-negative-soft p-3 text-xs text-negative">
+            {preview.errors.map((err, i) => (
+              <div key={i} className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{err}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {preview.warnings.length > 0 && (
+          <div className="mt-2 space-y-1 rounded-xl border border-warning/30 bg-warning-soft p-3 text-xs text-warning">
+            {preview.warnings.map((w, i) => (
+              <div key={i} className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{w}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Sub-navigation tabs */}
+      <div className="grid grid-cols-4 gap-1 rounded-xl border border-border bg-muted/60 p-1">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`flex flex-col items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-medium transition-colors sm:flex-row sm:gap-1.5 sm:text-xs cursor-pointer ${
+              tab === t.id ? 'bg-card text-primary shadow-xs' : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {t.icon}
+            <span className="truncate">{t.label}</span>
+            {t.badge && (
+              <span className={`hidden rounded-full px-1.5 py-0.2 text-[10px] sm:inline ${tab === t.id ? 'bg-accent text-accent-foreground' : 'bg-secondary text-muted-foreground'}`}>
+                {t.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* ================= TAB 1: COURT ATTENDANCE ================= */}
+      {tab === 'court' && (() => {
+        const checkedCourt = activeMembers.filter((m) => Boolean(courtMap.get(m.id)?.present));
+        const uncheckedCourt = activeMembers.filter((m) => !courtMap.get(m.id)?.present);
+
+        const renderCourtMember = (m: Member) => {
+          const att = courtMap.get(m.id);
+          const present = Boolean(att?.present);
+          const gMale = att?.guest_male_count || 0;
+          const gFemale = att?.guest_female_count || 0;
+          const gUnspec = att?.guest_unspecified_count || 0;
+          const headCount = present ? 1 + gMale + gFemale + gUnspec : 0;
+
+          return (
+            <div
+              key={m.id}
+              className={`rounded-xl border p-3 transition-colors ${
+                present ? 'border-primary/35 bg-accent/25' : 'border-border bg-card'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => updateCourt(m.id, { present: !present })}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={present}
+                    readOnly
+                    className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
+                  />
+                  <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>{m.gender === 'MALE' ? 'Nam' : 'Nữ'}</span>
+                      {present && Boolean(session.shuttle_male_x2) && (
+                        <span className="text-primary font-medium">
+                          · {(m.gender === 'MALE' ? 2 : 1) + gMale * 2 + gFemale + gUnspec} phần cầu
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+
+                {present && <Badge tone="primary">{headCount} người</Badge>}
+              </div>
+
+              {/* Guest controls (+ / -) with gender split */}
+              {present && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5 pl-1">
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mr-1">
+                    <UserPlus className="h-3.5 w-3.5" /> Khách dẫn theo:
+                  </span>
+
+                  <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
+                    <span className="px-1 text-xs font-medium text-foreground">Nam</span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateCourt(m.id, { present: true, guest_male_count: Math.max(0, gMale - 1) })}
+                        className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <span className="w-6 text-center font-mono text-sm font-semibold">{gMale}</span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateCourt(m.id, { present: true, guest_male_count: gMale + 1 })}
+                        className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
+                    <span className="px-1 text-xs font-medium text-foreground">Nữ</span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateCourt(m.id, { present: true, guest_female_count: Math.max(0, gFemale - 1) })}
+                        className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <span className="w-6 text-center font-mono text-sm font-semibold">{gFemale}</span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateCourt(m.id, { present: true, guest_female_count: gFemale + 1 })}
+                        className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {gUnspec > 0 && (
+                    <div className="flex items-center gap-1 rounded-lg border border-negative/40 bg-negative-soft px-2 py-1 text-xs text-negative">
+                      <span>Chưa rõ: {gUnspec}</span>
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCourt(m.id, {
+                                present: true,
+                                guest_unspecified_count: gUnspec - 1,
+                                guest_male_count: gMale + 1,
+                              })
+                            }
+                            className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground border border-border cursor-pointer"
+                          >
+                            →Nam
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCourt(m.id, {
+                                present: true,
+                                guest_unspecified_count: gUnspec - 1,
+                                guest_female_count: gFemale + 1,
+                              })
+                            }
+                            className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground border border-border cursor-pointer"
+                          >
+                            →Nữ
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        return (
+          <Card className="p-4 space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Điểm danh sân cầu (độc lập với ăn uống)</h2>
+              <p className="text-xs text-muted-foreground">
+                Tổng {preview.counts.totalPlayers} người đánh ({preview.counts.courtMembers} TV + {preview.counts.totalCourtGuests} khách).
+                {Boolean(session.shuttle_male_x2) && ` Tổng phần cầu: ${preview.counts.totalShuttleWeights}.`}
+              </p>
+            </div>
+
+            {activeMembers.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">
+                Chưa có thành viên nào. Thêm thành viên ở tab "Thành viên".
+              </p>
+            ) : (
+              <>
+                {checkedCourt.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                      Đã điểm danh ({checkedCourt.length})
+                    </p>
+                    {checkedCourt.map(renderCourtMember)}
+                  </div>
+                )}
+
+                {uncheckedCourt.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Chưa điểm danh ({uncheckedCourt.length})
+                    </p>
+                    {uncheckedCourt.map(renderCourtMember)}
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
+        );
+      })()}
+
+      {/* ================= TAB 2: FOOD ATTENDANCE (INDEPENDENT) ================= */}
+      {tab === 'food' && (() => {
+        const checkedFood = activeMembers.filter((m) => Boolean(foodMap.get(m.id)?.present));
+        const playedNotFood = activeMembers.filter(
+          (m) => !foodMap.get(m.id)?.present && Boolean(courtMap.get(m.id)?.present)
+        );
+        const othersNotFood = activeMembers.filter(
+          (m) => !foodMap.get(m.id)?.present && !courtMap.get(m.id)?.present
+        );
+
+        const renderFoodMember = (m: Member) => {
+          const att = foodMap.get(m.id);
+          const present = Boolean(att?.present);
+          const guestCount = att?.guest_count || 0;
+          const played = Boolean(courtMap.get(m.id)?.present);
+
+          return (
+            <div
+              key={m.id}
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
+                present ? 'border-positive/35 bg-positive-soft/60' : 'border-border bg-card'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={() => updateFood(m.id, { present: !present })}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={present}
+                  readOnly
+                  className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
+                />
+                <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
+                  </p>
+                </div>
+              </button>
+
+              {present && (
+                <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
+                  <span className="px-1 text-xs text-muted-foreground">Khách</span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => updateFood(m.id, { present: true, guest_count: Math.max(0, guestCount - 1) })}
+                      className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground cursor-pointer"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <span className="w-6 text-center font-mono text-sm font-semibold">{guestCount}</span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => updateFood(m.id, { present: true, guest_count: guestCount + 1 })}
+                      className="flex h-8 w-8 items-center justify-center rounded-md bg-positive/15 text-positive cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <Badge tone="positive" className="ml-1">{1 + guestCount}</Badge>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        return (
+          <Card className="p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Danh sách ăn uống (độc lập)</h2>
+                <p className="text-xs text-muted-foreground">
+                  Tổng {preview.counts.totalDiners} suất ăn. Ưu tiên hiển thị người đã chọn và người có đánh cầu.
+                </p>
+              </div>
+              {canEdit && (
+                <Button variant="outline" size="sm" onClick={copyCourtToFood}>
+                  <Copy className="h-3.5 w-3.5" /> Chép từ sân cầu
+                </Button>
+              )}
+            </div>
+
+            {checkedFood.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-positive">
+                  Đã chọn ăn ({checkedFood.length})
+                </p>
+                {checkedFood.map(renderFoodMember)}
+              </div>
+            )}
+
+            {playedNotFood.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                  Có đánh cầu · Chưa chọn ăn ({playedNotFood.length})
+                </p>
+                {playedNotFood.map(renderFoodMember)}
+              </div>
+            )}
+
+            {othersNotFood.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Thành viên khác ({othersNotFood.length})
+                </p>
+                {othersNotFood.map(renderFoodMember)}
+              </div>
+            )}
+          </Card>
+        );
+      })()}
+
+      {/* ================= TAB 3: EXPENSES & DRINKS ================= */}
+      {tab === 'expenses' && (
+        <div className="space-y-4">
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Các khoản chi của buổi</h2>
+                <p className="text-xs text-muted-foreground">
+                  Quỹ chi: <Amount value={preview.totals.totalPaidByFund} /> · Thành viên ứng: <Amount value={preview.totals.totalAdvancedByMembers} />
+                </p>
+              </div>
+              {canEdit && (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setShowDrinkModal(true)}
+                  >
+                    <Droplets className="h-4 w-4 text-sky-600" /> Ghi nước
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditingExpense(null);
+                      setShowExpenseModal(true);
+                    }}
+                  >
+                    <Plus className="h-4 w-4" /> Thêm khoản chi
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {expenses.length === 0 ? (
+              <p className="rounded-lg bg-muted/40 py-8 text-center text-xs text-muted-foreground">
+                Chưa có khoản chi nào. Thêm tiền sân, tiền cầu, ăn uống hoặc nước uống.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {expenses.map((exp) => {
+                  const meta = CATEGORY_META[exp.category];
+                  return (
+                    <div
+                      key={exp.id}
+                      className="flex items-start justify-between gap-3 rounded-xl border border-border bg-card p-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.colorClass}`}>
+                            {meta.label}
+                          </span>
+                          <span className="text-sm font-semibold text-foreground">{exp.title}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Người trả:{' '}
+                          <span className="font-medium text-foreground">
+                            {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} (ứng tiền)` : 'Quỹ chi trực tiếp'}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Phân bổ: {ALLOCATION_RULE_LABELS[exp.allocation_rule]}
+                        </p>
+                        {exp.note && <p className="text-[11px] italic text-muted-foreground">{exp.note}</p>}
+                      </div>
+
+                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                        <Amount value={exp.amount} className="text-sm font-bold text-foreground" />
+                        {canEdit && (
+                          <div className="flex gap-1">
+                            <button
+                              onClick={() => {
+                                setEditingExpense(exp);
+                                setShowExpenseModal(true);
+                              }}
+                              className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium hover:bg-secondary cursor-pointer"
+                            >
+                              Sửa
+                            </button>
+                            <button
+                              onClick={() => deleteExpense(exp)}
+                              className="rounded-lg border border-negative/25 px-2 py-1 text-[11px] font-medium text-negative hover:bg-negative-soft cursor-pointer"
+                            >
+                              Xóa
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          {/* Drink items list (per bottle with unit price snapshot) */}
+          <Card className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                  <Droplets className="h-4 w-4 text-sky-600" /> Chi tiết nước uống theo chai
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Đơn giá được lưu cố định tại thời điểm ghi nhận. Tổng: <Amount value={preview.totals.drinkItemsTotal} />
+                </p>
+              </div>
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => setShowDrinkModal(true)}>
+                  <Plus className="h-4 w-4" /> Thêm chai
+                </Button>
+              )}
+            </div>
+
+            {drinkItems.length === 0 ? (
+              <p className="rounded-lg bg-muted/40 py-5 text-center text-xs text-muted-foreground">
+                Chưa ghi nhận nước uống riêng theo chai.
+              </p>
+            ) : (
+              <div className="divide-y divide-border">
+                {drinkItems.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">
+                        {d.member_name} · <span className="text-muted-foreground font-normal">{d.drink_name}</span>
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono">
+                        {d.quantity} chai × {formatVND(d.unit_price)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Amount value={d.amount} className="font-semibold text-foreground" />
+                      {canEdit && (
+                        <button
+                          onClick={() => deleteDrink(d.id)}
+                          className="rounded-lg p-1.5 text-negative hover:bg-negative-soft cursor-pointer"
+                          aria-label="Xóa"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ================= TAB 4: SETTLEMENT ================= */}
+      {tab === 'settlement' && (
+        <div className="space-y-4">
+          {/* Screenshot-ready Summary Card when settled */}
+          {isSettled && (
+            <ShareSummaryCard
+              data={data}
+              onOpenFullModal={() => setShowShareModal(true)}
+            />
+          )}
+
+          {/* Category Summary */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            {[
+              { label: 'Tiền sân', val: preview.totals.court },
+              { label: 'Tiền cầu', val: preview.totals.shuttle },
+              { label: 'Ăn uống', val: preview.totals.food },
+              { label: 'Nước uống', val: preview.totals.drink },
+              { label: 'Khác', val: preview.totals.other },
+            ].map((item) => (
+              <Card key={item.label} className="p-3">
+                <p className="text-[11px] text-muted-foreground">{item.label}</p>
+                <Amount value={item.val} className="mt-1 block text-sm font-bold text-foreground" />
+              </Card>
+            ))}
+          </div>
+
+          {/* Per-member settlement table */}
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">
+                  {isSettled ? `Bảng quyết toán đã chốt (v${session.settlement_version})` : 'Tạm tính quyết toán (chưa ghi sổ quỹ)'}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Tổng phân bổ TV: <Amount value={preview.totals.totalAllocatedToMembers} />
+                  {preview.totals.totalFundAbsorbed > 0 && (
+                    <> · Quỹ chịu chung: <Amount value={preview.totals.totalFundAbsorbed} /></>
+                  )}
+                </p>
+              </div>
+              {canEdit && (
+                <Button
+                  onClick={() => setShowSettleModal(true)}
+                  disabled={!preview.canSettle}
+                  className="bg-primary text-primary-foreground"
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Chốt quyết toán
+                </Button>
+              )}
+            </div>
+
+            {preview.lines.length === 0 ? (
+              <p className="p-8 text-center text-xs text-muted-foreground">
+                Chưa có dữ liệu điểm danh hoặc chi phí để tính toán.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-left text-xs">
+                  <thead className="border-b border-border bg-muted/50 text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Thành viên</th>
+                      <th className="px-2 py-2.5 text-right font-medium">Sân</th>
+                      <th className="px-2 py-2.5 text-right font-medium">
+                        Cầu {preview.shuttleMaleX2 ? '(x2)' : ''}
+                      </th>
+                      <th className="px-2 py-2.5 text-right font-medium">Ăn</th>
+                      <th className="px-2 py-2.5 text-right font-medium">Nước</th>
+                      <th className="px-2 py-2.5 text-right font-medium">Khác</th>
+                      <th className="px-2 py-2.5 text-right font-medium">Phải chịu</th>
+                      <th className="px-2 py-2.5 text-right font-medium">Đã ứng</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Chênh lệch</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {preview.lines.map((line) => {
+                      const guestParts = [];
+                      if (line.courtGuestMale > 0) guestParts.push(`${line.courtGuestMale}K Nam`);
+                      if (line.courtGuestFemale > 0) guestParts.push(`${line.courtGuestFemale}K Nữ`);
+                      if (line.courtGuestUnspecified > 0) guestParts.push(`${line.courtGuestUnspecified}K ?`);
+                      return (
+                        <tr key={line.memberId} className="hover:bg-muted/30">
+                          <td className="px-4 py-3">
+                            <button
+                              onClick={() => onOpenMember(line.memberId)}
+                              className="text-left hover:underline cursor-pointer"
+                            >
+                              <p className="font-semibold text-foreground">{line.name}</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {line.courtPresent ? `Đánh ${line.courtHeadCount}` : 'Không đánh'}
+                                {guestParts.length > 0 ? ` (+${guestParts.join(', ')})` : ''}
+                                {line.foodPresent ? ` · Ăn ${line.foodHeadCount}` : ''}
+                              </p>
+                            </button>
+                          </td>
+                          <td className="px-2 py-3 text-right"><Amount value={line.courtShare} /></td>
+                          <td className="px-2 py-3 text-right"><Amount value={line.shuttleShare} /></td>
+                          <td className="px-2 py-3 text-right"><Amount value={line.foodShare} /></td>
+                          <td className="px-2 py-3 text-right"><Amount value={line.drinkShare} /></td>
+                          <td className="px-2 py-3 text-right"><Amount value={line.otherShare} /></td>
+                          <td className="px-2 py-3 text-right font-semibold"><Amount value={line.totalCharge} /></td>
+                          <td className="px-2 py-3 text-right text-primary font-medium">
+                            {line.advanceAmount > 0 ? <Amount value={line.advanceAmount} signed /> : '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-bold">
+                            <Amount value={line.netDelta} signed colored />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="border-t border-border bg-muted/30 px-4 py-2.5 text-[11px] text-muted-foreground">
+              Ghi chú dấu: <span className="font-medium text-positive">Xanh lá (+)</span> là quỹ đang nợ thành viên (do ứng tiền vượt phần chịu).{' '}
+              <span className="font-medium text-negative">Đỏ (−)</span> là thành viên còn nợ quỹ buổi này. Số dư sẽ cộng dồn vào tài khoản thành viên.
+            </div>
+          </Card>
+
+          {/* Settlement Version / Adjustment History */}
+          {settlements.length > 0 && (
+            <Card className="p-4 space-y-3">
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <History className="h-4 w-4 text-primary" /> Lịch sử chốt &amp; điều chỉnh
+              </h3>
+              <div className="space-y-2">
+                {settlements.map((st) => (
+                  <div key={st.id} className="rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={st.is_adjustment ? 'warning' : 'primary'}>
+                          {st.is_adjustment ? `Điều chỉnh v${st.version}` : `Chốt gốc v${st.version}`}
+                        </Badge>
+                        <span className="font-medium text-foreground">{st.reason || '—'}</span>
+                      </div>
+                      <span className="text-muted-foreground">
+                        {st.created_by} · {formatDateTime(st.created_at)}
+                      </span>
+                    </div>
+                    {st.summary?.totals && (
+                      <p className="mt-1.5 text-muted-foreground">
+                        Tổng chi: <Amount value={st.summary.totals.totalExpense} className="font-medium text-foreground" /> ·
+                        Quỹ chi: <Amount value={st.summary.totals.totalPaidByFund} /> ·
+                        TV ứng: <Amount value={st.summary.totals.totalAdvancedByMembers} />
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* Modals */}
+      <ExpenseModal
+        open={showExpenseModal}
+        onClose={() => setShowExpenseModal(false)}
+        sessionId={session.id}
+        members={activeMembers}
+        defaults={defaults}
+        editing={editingExpense}
+        onSaved={(updated) => {
+          setData(updated);
+          setShowExpenseModal(false);
+          toast(editingExpense ? 'Đã cập nhật khoản chi' : 'Đã thêm khoản chi', 'success');
+        }}
+      />
+
+      <DrinkModal
+        open={showDrinkModal}
+        onClose={() => setShowDrinkModal(false)}
+        sessionId={session.id}
+        members={activeMembers}
+        defaults={defaults}
+        drinkExpenses={expenses.filter((e) => e.category === 'DRINK')}
+        onSaved={(updated) => {
+          setData(updated);
+          setShowDrinkModal(false);
+          toast('Đã thêm nước uống (tự đồng bộ vào khoản chi nước)', 'success');
+        }}
+      />
+
+      {/* Confirm Settle Modal */}
+      <Modal
+        open={showSettleModal}
+        onClose={() => setShowSettleModal(false)}
+        title="Xác nhận chốt quyết toán buổi"
+        subtitle="Sau khi chốt, dữ liệu được ghi vào sổ quỹ (ledger) và khóa chỉnh sửa trực tiếp."
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-border bg-muted/40 p-3.5 text-sm space-y-1.5">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Tổng chi phí</span>
+              <Amount value={preview.totals.totalExpense} className="font-bold" />
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Quỹ chi trực tiếp (giảm tiền thực tế)</span>
+              <Amount value={preview.totals.totalPaidByFund} className="font-semibold text-negative" />
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Thành viên ứng tiền (cộng số dư TV)</span>
+              <Amount value={preview.totals.totalAdvancedByMembers} className="font-semibold text-positive" />
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Số thành viên bị trừ phí</span>
+              <span className="font-semibold">{preview.lines.filter((l) => l.totalCharge > 0).length} người</span>
+            </div>
+          </div>
+
+          <Field label="Ghi chú chốt sổ (tùy chọn)">
+            <Input
+              value={settleNote}
+              onChange={(e) => setSettleNote(e.target.value)}
+              placeholder="VD: Đã kiểm tra hóa đơn sân & nước"
+            />
+          </Field>
+
+          <p className="text-xs text-muted-foreground">
+            Hệ thống <strong>không tự động hoàn tiền</strong> cho người ứng. Khi trả lại tiền mặt/CK cho người ứng, Admin tạo giao dịch "Hoàn tiền" riêng trong Sổ quỹ.
+          </p>
+
+          <div className="flex gap-2">
+            <Button variant="outline" className="flex-1" onClick={() => setShowSettleModal(false)}>
+              Quay lại
+            </Button>
+            <Button className="flex-1" onClick={handleSettle} disabled={settling}>
+              {settling ? 'Đang chốt...' : 'Xác nhận chốt'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Confirm Delete Session Modal */}
+      <Modal
+        open={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        title={isSettled ? 'Xóa buổi đánh đã chốt' : 'Xóa buổi nháp'}
+        subtitle={
+          isSettled
+            ? 'Chưa có ai đóng/nhận tiền sau khi chốt buổi này. Hệ thống sẽ hoàn tác các khoản đã tính để số dư mọi người trở về như cũ.'
+            : 'Buổi nháp chưa ghi sổ quỹ nên có thể xóa ngay.'
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-negative/25 bg-negative-soft p-3 text-xs text-negative">
+            Bạn sắp xóa buổi <strong>{session.title}</strong> ({formatVND(preview.totals.totalExpense)}).
+          </div>
+          {isSettled && (
+            <Field label="Lý do xóa (tùy chọn)">
+              <Input
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="VD: Tạo nhầm buổi đánh"
+              />
+            </Field>
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" className="flex-1" onClick={() => setShowDeleteModal(false)}>
+              Hủy
+            </Button>
+            <Button variant="destructive" className="flex-1" onClick={handleDeleteSession} disabled={deleting}>
+              {deleting ? 'Đang xóa...' : 'Xác nhận xóa'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Screenshot-ready Share Summary Modal (auto-opens after settling) */}
+      {isSettled && (
+        <Modal
+          open={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          title="Bảng tổng hợp gửi nhóm"
+          subtitle="Chụp màn hình bảng này hoặc bấm Sao chép để gửi vào nhóm Zalo / Messenger."
+          maxWidth="max-w-xl"
+        >
+          <ShareSummaryCard data={data} compact />
+        </Modal>
+      )}
+
+      {/* Adjust Settled Session Modal */}
+      {isSettled && (
+        <AdjustSessionModal
+          open={showAdjustModal}
+          onClose={() => setShowAdjustModal(false)}
+          data={data}
+          onSaved={(updated) => {
+            setData(updated);
+            setShowAdjustModal(false);
+            toast('Đã tạo bản ghi điều chỉnh quyết toán và ghi nhật ký!', 'success');
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ShareSummaryCard({
+  data,
+  compact = false,
+  onOpenFullModal,
+}: {
+  data: SessionDetailData;
+  compact?: boolean;
+  onOpenFullModal?: () => void;
+}) {
+  const { toast } = useToast();
+  const { session, expenses, preview, members } = data;
+  const memberBalanceMap = new Map(members.map((m) => [m.id, m.current_balance ?? 0]));
+
+  const copyText = async () => {
+    const lines: string[] = [];
+    lines.push(`🏸 TỔNG HỢP: ${session.title} (${formatWeekdayDate(session.play_date)})`);
+    lines.push(`👥 ${preview.counts.totalPlayers} người đánh · ${preview.counts.totalDiners} người ăn${session.shuttle_male_x2 ? ' · Nam x2 cầu' : ''}`);
+    lines.push('');
+    lines.push('💸 CÁC KHOẢN CHI HÔM NAY:');
+    for (const exp of expenses) {
+      const payer = exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ chi';
+      const noteText = exp.note ? ` (${exp.note})` : '';
+      lines.push(`- ${CATEGORY_META[exp.category].label}${noteText}: ${formatVND(exp.amount)} [${payer}]`);
+    }
+    lines.push(`👉 Tổng chi: ${formatVND(preview.totals.totalExpense)}`);
+    lines.push('');
+    lines.push('📋 CHI TIẾT TỪNG NGƯỜI (NỘP THÊM / CÒN DƯ):');
+    for (const l of preview.lines) {
+      const bal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
+      const status =
+        bal < 0
+          ? `Nộp thêm ${formatVND(-bal)}`
+          : bal > 0
+          ? `Còn dư +${formatVND(bal)}`
+          : 'Đủ (0₫)';
+      const guestNote =
+        l.courtHeadCount > 1 ? ` (${l.courtHeadCount} người)` : '';
+      lines.push(`• ${l.name}${guestNote}: buổi này ${formatVND(l.netDelta, { signed: true })} → ${status}`);
+    }
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast('Đã sao chép bảng tổng hợp để dán vào nhóm!', 'success');
+    } catch {
+      toast('Không sao chép được', 'error');
+    }
+  };
+
+  return (
+    <Card className={`${compact ? 'border-0 shadow-none' : 'border-primary/30 p-4'} space-y-4`}>
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-primary">
+              <Camera className="h-4 w-4" /> Bảng tổng hợp gửi nhóm
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Chụp nhanh màn hình hoặc sao chép gửi vào nhóm Zalo / Messenger.
+            </p>
+          </div>
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="outline" onClick={copyText}>
+              <Share2 className="h-3.5 w-3.5" /> Sao chép
+            </Button>
+            {onOpenFullModal && (
+              <Button size="sm" onClick={onOpenFullModal}>
+                <Camera className="h-3.5 w-3.5" /> Phóng to chụp
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Printable / Screenshotable Box */}
+      <div className="rounded-xl border border-border bg-card p-3.5 space-y-3 text-xs">
+        <div className="border-b border-border pb-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-bold text-foreground">🏸 {session.title}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {formatWeekdayDate(session.play_date)}
+                {session.location ? ` · ${session.location}` : ''}
+              </p>
+            </div>
+            <div className="text-right">
+              <Badge tone="primary">{preview.counts.totalPlayers} đánh</Badge>
+              {preview.counts.totalDiners > 0 && (
+                <Badge tone="positive" className="ml-1">{preview.counts.totalDiners} ăn</Badge>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 1. Expenses today */}
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Các khoản chi hôm nay
+          </p>
+          {expenses.map((exp) => (
+            <div key={exp.id} className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="font-medium text-foreground">{CATEGORY_META[exp.category].label}</span>
+                {exp.note && <span className="text-muted-foreground"> ({exp.note})</span>}
+                <span className="ml-1.5 text-[11px] text-muted-foreground">
+                  · {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ chi'}
+                </span>
+              </div>
+              <Amount value={exp.amount} className="shrink-0 font-semibold text-foreground" />
+            </div>
+          ))}
+          <div className="flex items-center justify-between border-t border-dashed border-border pt-1.5 font-bold text-foreground">
+            <span>Tổng chi buổi</span>
+            <Amount value={preview.totals.totalExpense} />
+          </div>
+        </div>
+
+        {/* 2. Per-member summary: Pay more vs Remaining */}
+        <div className="space-y-1.5 border-t border-border pt-2.5">
+          <div className="grid grid-cols-12 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span className="col-span-5">Thành viên</span>
+            <span className="col-span-3 text-right">Buổi này</span>
+            <span className="col-span-4 text-right">Nộp / Còn dư</span>
+          </div>
+          <div className="divide-y divide-border/60">
+            {preview.lines.map((l) => {
+              const curBal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
+              return (
+                <div key={l.memberId} className="grid grid-cols-12 items-center py-1.5">
+                  <div className="col-span-5 min-w-0 pr-1">
+                    <p className="truncate font-semibold text-foreground">{l.name}</p>
+                    {l.courtHeadCount > 1 && (
+                      <p className="text-[10px] text-muted-foreground">{l.courtHeadCount} người</p>
+                    )}
+                  </div>
+                  <div className="col-span-3 text-right">
+                    <Amount value={l.netDelta} signed colored className="text-[11px]" />
+                  </div>
+                  <div className="col-span-4 text-right font-bold">
+                    {curBal < 0 ? (
+                      <span className="text-negative">Nộp {formatVND(-curBal)}</span>
+                    ) : curBal > 0 ? (
+                      <span className="text-positive">Dư +{formatVND(curBal)}</span>
+                    ) : (
+                      <span className="text-muted-foreground">Đủ (0₫)</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {compact && (
+        <Button className="w-full" onClick={copyText}>
+          <Share2 className="h-4 w-4" /> Sao chép nội dung gửi nhóm
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function ExpenseModal({
+  open,
+  onClose,
+  sessionId,
+  members,
+  defaults,
+  editing,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  sessionId: number;
+  members: Member[];
+  defaults: DefaultsConfig;
+  editing: SessionExpense | null;
+  onSaved: (data: SessionDetailData) => void;
+}) {
+  const { toast } = useToast();
+  const [category, setCategory] = useState<ExpenseCategory>('COURT');
+  const [amount, setAmount] = useState('');
+  const [payerType, setPayerType] = useState<PayerType>('FUND');
+  const [payerMemberId, setPayerMemberId] = useState<string>('');
+  const [allocationRule, setAllocationRule] = useState<AllocationRule>('EQUAL_ALL_ATTENDED');
+  const [targetMemberId, setTargetMemberId] = useState<string>('');
+  const [customMemberIds, setCustomMemberIds] = useState<number[]>([]);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editing) {
+      setCategory(editing.category);
+      setAmount(String(editing.amount));
+      setPayerType(editing.payer_type);
+      setPayerMemberId(editing.payer_member_id ? String(editing.payer_member_id) : '');
+      setAllocationRule(editing.allocation_rule);
+      try {
+        const cfg = JSON.parse(editing.allocation_config_json || '{}');
+        setTargetMemberId(cfg.member_id ? String(cfg.member_id) : '');
+        setCustomMemberIds(Array.isArray(cfg.member_ids) ? cfg.member_ids : []);
+      } catch {
+        setTargetMemberId('');
+        setCustomMemberIds([]);
+      }
+      setNote(editing.note || '');
+    } else {
+      setCategory('COURT');
+      setAmount(defaults.court_price ? String(defaults.court_price) : '');
+      setPayerType('FUND');
+      setPayerMemberId(members[0] ? String(members[0].id) : '');
+      setAllocationRule('EQUAL_ALL_ATTENDED');
+      setTargetMemberId(members[0] ? String(members[0].id) : '');
+      setCustomMemberIds([]);
+      setNote('');
+    }
+  }, [open, editing, defaults, members]);
+
+  const onChangeCategory = (cat: ExpenseCategory) => {
+    setCategory(cat);
+    if (!editing) {
+      if (cat === 'COURT') {
+        if (defaults.court_price) setAmount(String(defaults.court_price));
+      } else if (cat === 'SHUTTLE') {
+        if (defaults.shuttle_price) setAmount(String(defaults.shuttle_price));
+      } else {
+        setAmount('');
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const intAmount = Math.round(Number(amount.replace(/[^\d]/g, '')));
+    if (!Number.isFinite(intAmount) || intAmount < 0) {
+      toast('Số tiền không hợp lệ', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const allocation_config: Record<string, any> = {};
+      if (category === 'OTHER') {
+        if (allocationRule === 'SPECIFIC_MEMBER') allocation_config.member_id = Number(targetMemberId);
+        if (allocationRule === 'EQUAL_CUSTOM') allocation_config.member_ids = customMemberIds;
+      }
+      const derivedTitle = CATEGORY_META[category].label;
+      const payload = {
+        category,
+        title: derivedTitle,
+        amount: intAmount,
+        payer_type: payerType,
+        payer_member_id: payerType === 'MEMBER' ? Number(payerMemberId) : null,
+        allocation_rule: category === 'OTHER' ? allocationRule : undefined,
+        allocation_config,
+        note: note.trim() || null,
+      };
+      const res = editing
+        ? await api.put<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses/${editing.id}`, payload)
+        : await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses`, payload);
+      onSaved(res);
+    } catch (err: any) {
+      toast(err.message || 'Không lưu được khoản chi', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editing ? 'Chỉnh sửa khoản chi' : 'Thêm khoản chi buổi đánh'}
+      subtitle="Mỗi khoản chi gắn duy nhất 1 nguồn trả (Quỹ hoặc Thành viên ứng)."
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Loại chi phí">
+            <Select value={category} onChange={(e) => onChangeCategory(e.target.value as ExpenseCategory)}>
+              <option value="COURT">Tiền sân (chia đều người đánh)</option>
+              <option value="SHUTTLE">Tiền cầu (Nam x2 nếu bật)</option>
+              <option value="FOOD">Ăn uống (chia đều người ăn)</option>
+              <option value="DRINK">Nước uống (theo chai × đơn giá)</option>
+              <option value="OTHER">Chi phí khác (quy tắc riêng)</option>
+            </Select>
+          </Field>
+
+          <Field label="Số tiền (VNĐ)">
+            <MoneyInput
+              value={amount}
+              onValueChange={setAmount}
+              required
+              placeholder="240.000"
+            />
+          </Field>
+        </div>
+
+        <Field label="Nguồn thanh toán">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setPayerType('FUND')}
+              className={`rounded-xl border px-3 py-2.5 text-sm font-medium cursor-pointer ${
+                payerType === 'FUND' ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card text-foreground'
+              }`}
+            >
+              Quỹ chi trực tiếp
+            </button>
+            <button
+              type="button"
+              onClick={() => setPayerType('MEMBER')}
+              className={`rounded-xl border px-3 py-2.5 text-sm font-medium cursor-pointer ${
+                payerType === 'MEMBER' ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card text-foreground'
+              }`}
+            >
+              Thành viên ứng tiền
+            </button>
+          </div>
+        </Field>
+
+        {payerType === 'MEMBER' && (
+          <Field label="Người ứng tiền" hint="Không làm giảm tiền thực tế quỹ cho đến khi Admin hoàn tiền.">
+            <Select value={payerMemberId} onChange={(e) => setPayerMemberId(e.target.value)} required>
+              <option value="">— Chọn thành viên —</option>
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.gender === 'MALE' ? 'Nam' : 'Nữ'})
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+
+        {category === 'OTHER' && (
+          <div className="space-y-3 rounded-xl border border-border bg-muted/40 p-3">
+            <Field label="Quy tắc phân bổ chi phí khác">
+              <Select value={allocationRule} onChange={(e) => setAllocationRule(e.target.value as AllocationRule)}>
+                <option value="EQUAL_ALL_ATTENDED">Chia đều tất cả người có mặt</option>
+                <option value="EQUAL_PLAYERS">Chia đều người đánh cầu</option>
+                <option value="EQUAL_FOOD">Chia đều người ăn uống</option>
+                <option value="EQUAL_CUSTOM">Chia đều nhóm thành viên tự chọn</option>
+                <option value="SPECIFIC_MEMBER">Gắn riêng cho 1 thành viên</option>
+                <option value="FUND_ABSORBED">Quỹ chịu chung (không chia)</option>
+              </Select>
+            </Field>
+
+            {allocationRule === 'SPECIFIC_MEMBER' && (
+              <Field label="Thành viên chịu khoản này">
+                <Select value={targetMemberId} onChange={(e) => setTargetMemberId(e.target.value)} required>
+                  <option value="">— Chọn thành viên —</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+
+            {allocationRule === 'EQUAL_CUSTOM' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">Chọn các thành viên chia ({customMemberIds.length})</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {members.map((m) => {
+                    const checked = customMemberIds.includes(m.id);
+                    return (
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() =>
+                          setCustomMemberIds((prev) =>
+                            checked ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                          )
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                          checked ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground'
+                        }`}
+                      >
+                        {m.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <Field label="Ghi chú (tùy chọn)">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="VD: 2 ống cầu Hải Yến..." />
+        </Field>
+
+        <div className="flex gap-2 pt-2">
+          <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
+            Hủy
+          </Button>
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Đang lưu...' : 'Lưu khoản chi'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function DrinkModal({
+  open,
+  onClose,
+  sessionId,
+  members,
+  defaults,
+  drinkExpenses,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  sessionId: number;
+  members: Member[];
+  defaults: DefaultsConfig;
+  drinkExpenses: SessionExpense[];
+  onSaved: (data: SessionDetailData) => void;
+}) {
+  const { toast } = useToast();
+  const catalog = defaults.drink_catalog?.length
+    ? defaults.drink_catalog
+    : [
+        { name: 'Nước suối', unit_price: 10000 },
+        { name: 'Revive / Pocari', unit_price: 15000 },
+      ];
+
+  const [memberId, setMemberId] = useState('');
+  const [drinkName, setDrinkName] = useState(catalog[0].name);
+  const [unitPrice, setUnitPrice] = useState(String(catalog[0].unit_price));
+  const [quantity, setQuantity] = useState(1);
+  const [payerType, setPayerType] = useState<PayerType>('FUND');
+  const [payerMemberId, setPayerMemberId] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setMemberId(members[0] ? String(members[0].id) : '');
+      setDrinkName(catalog[0].name);
+      setUnitPrice(String(catalog[0].unit_price));
+      setQuantity(1);
+      setPayerType('FUND');
+      setPayerMemberId(members[0] ? String(members[0].id) : '');
+    }
+  }, [open, members]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberId) return toast('Chọn thành viên uống nước', 'error');
+    setSaving(true);
+    try {
+      const res = await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/drinks`, {
+        expense_id: drinkExpenses[0]?.id || null,
+        member_id: Number(memberId),
+        drink_name: drinkName.trim(),
+        quantity: Number(quantity),
+        unit_price: Math.round(Number(unitPrice)),
+        payer_type: payerType,
+        payer_member_id: payerType === 'MEMBER' ? Number(payerMemberId) : null,
+      });
+      onSaved(res);
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Ghi nhận nước uống theo chai"
+      subtitle="Đơn giá được lưu cố định tại thời điểm ghi nhận (không bị đổi khi sửa bảng giá sau này)."
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Thành viên uống">
+          <Select value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </Select>
+        </Field>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-muted-foreground">Chọn nhanh loại nước</label>
+          <div className="flex flex-wrap gap-1.5">
+            {catalog.map((c) => (
+              <button
+                type="button"
+                key={c.name}
+                onClick={() => {
+                  setDrinkName(c.name);
+                  setUnitPrice(String(c.unit_price));
+                }}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                  drinkName === c.name ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card text-foreground'
+                }`}
+              >
+                {c.name} · {formatVND(c.unit_price)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Tên nước">
+            <Input value={drinkName} onChange={(e) => setDrinkName(e.target.value)} required />
+          </Field>
+          <Field label="Đơn giá / chai (VNĐ)">
+            <MoneyInput
+              value={unitPrice}
+              onValueChange={setUnitPrice}
+              required
+            />
+          </Field>
+        </div>
+
+        <Field label="Số lượng chai">
+          <div className="flex items-center gap-3">
+            <Button type="button" variant="secondary" size="icon" onClick={() => setQuantity((q) => Math.max(1, q - 1))}>
+              <Minus className="h-4 w-4" />
+            </Button>
+            <span className="w-10 text-center font-mono text-lg font-bold">{quantity}</span>
+            <Button type="button" variant="secondary" size="icon" onClick={() => setQuantity((q) => q + 1)}>
+              <Plus className="h-4 w-4" />
+            </Button>
+            <div className="ml-auto text-right">
+              <p className="text-[11px] text-muted-foreground">Thành tiền</p>
+              <Amount value={quantity * Math.round(Number(unitPrice || 0))} className="text-base font-bold text-primary" />
+            </div>
+          </div>
+        </Field>
+
+        {drinkExpenses.length === 0 && (
+          <div className="rounded-xl border border-border bg-muted/40 p-3 space-y-2">
+            <p className="text-xs font-medium text-foreground">Tự tạo khoản chi "Nước uống" do ai trả?</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPayerType('FUND')}
+                className={`rounded-lg border px-2 py-2 text-xs font-medium cursor-pointer ${payerType === 'FUND' ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card'}`}
+              >
+                Quỹ chi
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayerType('MEMBER')}
+                className={`rounded-lg border px-2 py-2 text-xs font-medium cursor-pointer ${payerType === 'MEMBER' ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card'}`}
+              >
+                Thành viên ứng
+              </button>
+            </div>
+            {payerType === 'MEMBER' && (
+              <Select value={payerMemberId} onChange={(e) => setPayerMemberId(e.target.value)}>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </Select>
+            )}
+          </div>
+        )}
+
+        <div className="flex gap-2 pt-2">
+          <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Hủy</Button>
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Đang lưu...' : 'Thêm nước uống'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function AdjustSessionModal({
+  open,
+  onClose,
+  data,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  data: SessionDetailData;
+  onSaved: (updated: SessionDetailData) => void;
+}) {
+  const { toast } = useToast();
+  const [reason, setReason] = useState('');
+  const [maleX2, setMaleX2] = useState(Boolean(data.session.shuttle_male_x2));
+  const [expenses, setExpenses] = useState<
+    Array<{
+      id: number;
+      category: ExpenseCategory;
+      title: string;
+      amountStr: string;
+      payer_type: PayerType;
+      payer_member_id: number | null;
+      allocation_rule: AllocationRule;
+      allocation_config: any;
+      note: string;
+    }>
+  >([]);
+  const [drinkItems, setDrinkItems] = useState<
+    Array<{
+      expense_id: number | null;
+      member_id: number;
+      member_name: string;
+      drink_name: string;
+      quantityStr: string;
+      unitPriceStr: string;
+      note: string;
+    }>
+  >([]);
+  const [saving, setSaving] = useState(false);
+
+  // Only reset form when modal opens (never wipe user typing on background rerenders)
+  useEffect(() => {
+    if (!open) return;
+    setReason('');
+    setMaleX2(Boolean(data.session.shuttle_male_x2));
+    setExpenses(
+      data.expenses.map((e) => ({
+        id: e.id,
+        category: e.category,
+        title: e.title,
+        amountStr: String(e.amount),
+        payer_type: e.payer_type,
+        payer_member_id: e.payer_member_id || null,
+        allocation_rule: e.allocation_rule,
+        allocation_config: (() => {
+          try { return JSON.parse(e.allocation_config_json || '{}'); } catch { return {}; }
+        })(),
+        note: e.note || '',
+      }))
+    );
+    setDrinkItems(
+      data.drinkItems.map((d) => ({
+        expense_id: d.expense_id || null,
+        member_id: d.member_id,
+        member_name: d.member_name || '',
+        drink_name: d.drink_name,
+        quantityStr: String(d.quantity),
+        unitPriceStr: String(d.unit_price),
+        note: d.note || '',
+      }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (reason.trim().length < 3) {
+      toast('Vui lòng nhập lý do điều chỉnh (tối thiểu 3 ký tự)', 'error');
+      return;
+    }
+
+    const mappedDrinks = drinkItems.map((d) => {
+      const qty = Math.max(1, Math.round(Number(d.quantityStr || 1)));
+      const price = Math.max(0, Math.round(Number(d.unitPriceStr || 0)));
+      return {
+        expense_id: d.expense_id,
+        member_id: d.member_id,
+        drink_name: d.drink_name,
+        quantity: qty,
+        unit_price: price,
+        note: d.note || null,
+      };
+    });
+
+    const mappedExpenses = expenses.map((exp) => {
+      if (exp.category === 'DRINK' && mappedDrinks.length > 0) {
+        const linkedTotal = mappedDrinks
+          .filter((d) => d.expense_id === exp.id)
+          .reduce((s, d) => s + d.quantity * d.unit_price, 0);
+        return {
+          id: exp.id,
+          category: exp.category,
+          title: exp.title,
+          amount: linkedTotal,
+          payer_type: exp.payer_type,
+          payer_member_id: exp.payer_member_id,
+          allocation_rule: exp.allocation_rule,
+          allocation_config: exp.allocation_config,
+          note: exp.note,
+        };
+      }
+      return {
+        id: exp.id,
+        category: exp.category,
+        title: exp.title,
+        amount: Math.max(0, Math.round(Number(exp.amountStr || 0))),
+        payer_type: exp.payer_type,
+        payer_member_id: exp.payer_member_id,
+        allocation_rule: exp.allocation_rule,
+        allocation_config: exp.allocation_config,
+        note: exp.note,
+      };
+    });
+
+    setSaving(true);
+    try {
+      const updated = await api.post<SessionDetailData>(`/api/admin/sessions/${data.session.id}/adjust`, {
+        reason: reason.trim(),
+        shuttle_male_x2: maleX2,
+        expenses: mappedExpenses,
+        drinkItems: mappedDrinks,
+      });
+      onSaved(updated);
+    } catch (err: any) {
+      toast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`Điều chỉnh sau chốt (v${data.session.settlement_version + 1})`}
+      subtitle="Bút toán cũ được giữ nguyên. Hệ thống ghi thêm phần chênh lệch và lưu nhật ký."
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Lý do điều chỉnh (bắt buộc)">
+          <Textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            required
+            placeholder="VD: Nhập nhầm tiền cầu từ 160.000₫ thành 180.000₫"
+          />
+        </Field>
+
+        <label className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm cursor-pointer">
+          <input type="checkbox" checked={maleX2} onChange={(e) => setMaleX2(e.target.checked)} className="h-4 w-4 accent-primary" />
+          <span>Áp dụng Nam x2 tiền cầu</span>
+        </label>
+
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold text-foreground">Điều chỉnh số tiền các khoản chi:</p>
+          {expenses.map((exp, idx) => {
+            const isDrinkLinked = exp.category === 'DRINK' && drinkItems.some((d) => d.expense_id === exp.id);
+            const drinkSum = isDrinkLinked
+              ? drinkItems
+                  .filter((d) => d.expense_id === exp.id)
+                  .reduce((s, d) => s + Math.max(1, Number(d.quantityStr || 0)) * Math.max(0, Number(d.unitPriceStr || 0)), 0)
+              : 0;
+            return (
+              <div key={exp.id} className="flex items-center gap-2 rounded-lg border border-border p-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">{exp.title}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {CATEGORY_META[exp.category].label}
+                    {isDrinkLinked ? ' · Tự tính theo chai bên dưới' : ''}
+                  </p>
+                </div>
+                {isDrinkLinked ? (
+                  <Amount value={drinkSum} className="w-32 text-right font-mono text-sm font-bold text-primary" />
+                ) : (
+                  <MoneyInput
+                    value={exp.amountStr}
+                    onValueChange={(digits) => {
+                      setExpenses((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, amountStr: digits } : item))
+                      );
+                    }}
+                    placeholder="0"
+                    className="w-36 text-right"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {drinkItems.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-foreground">Điều chỉnh chi tiết nước uống:</p>
+            {drinkItems.map((d, idx) => (
+              <div key={idx} className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-foreground">{d.member_name}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">{d.drink_name}</p>
+                </div>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  value={d.quantityStr}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^\d]/g, '');
+                    setDrinkItems((prev) =>
+                      prev.map((it, i) => (i === idx ? { ...it, quantityStr: digits } : it))
+                    );
+                  }}
+                  className="h-9 w-14 text-center font-mono"
+                  aria-label="Số chai"
+                />
+                <span className="text-muted-foreground">×</span>
+                <MoneyInput
+                  value={d.unitPriceStr}
+                  onValueChange={(digits) => {
+                    setDrinkItems((prev) =>
+                      prev.map((it, i) => (i === idx ? { ...it, unitPriceStr: digits } : it))
+                    );
+                  }}
+                  className="h-9 w-28 text-right"
+                  aria-label="Đơn giá"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex gap-2 pt-2">
+          <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Hủy</Button>
+          <Button type="submit" className="flex-1" disabled={saving}>
+            {saving ? 'Đang ghi điều chỉnh...' : 'Ghi nhận điều chỉnh'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

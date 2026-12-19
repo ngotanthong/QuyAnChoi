@@ -1,0 +1,269 @@
+import { useEffect, useState } from 'react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Legend,
+} from 'recharts';
+import { BarChart3, Trophy, Download } from 'lucide-react';
+import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
+import { CATEGORY_META, formatShortVND, formatVND } from '../format';
+import { Amount } from '../components/Amount';
+import { Avatar, Card, EmptyState, Button } from '../components/ui';
+import type { ExpenseCategory } from '../types';
+
+interface StatsData {
+  monthlyExpenses: Array<{
+    month: string;
+    sessions_count: number;
+    court: number;
+    shuttle: number;
+    food: number;
+    drink: number;
+    other: number;
+    total: number;
+  }>;
+  categoryTotals: Array<{ category: ExpenseCategory; total: number; count: number }>;
+  cashflowMonthly: Array<{ month: string; inflow: number; outflow: number }>;
+  topAttendance: Array<{ id: number; name: string; avatar_color: string; sessions_played: number; guests_brought: number }>;
+  totals: {
+    settled_sessions: number;
+    total_spent: number;
+    total_cash_in: number;
+    total_cash_out: number;
+  };
+}
+
+const CHART_COLORS: Record<ExpenseCategory, string> = {
+  COURT: '#2563eb',
+  SHUTTLE: '#d97706',
+  FOOD: '#059669',
+  DRINK: '#0284c7',
+  OTHER: '#64748b',
+};
+
+export function StatsPage() {
+  const { isAdmin } = useAuth();
+  const [data, setData] = useState<StatsData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    api
+      .get<StatsData>('/api/stats?months=6')
+      .then(setData)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => <Card key={i} className="h-24 animate-pulse bg-muted/50" />)}
+        </div>
+        <Card className="h-64 animate-pulse bg-muted/50" />
+      </div>
+    );
+  }
+
+  if (!data) {
+    return <EmptyState icon={<BarChart3 className="h-6 w-6" />} title="Không tải được thống kê" />;
+  }
+
+  const pieData = data.categoryTotals
+    .filter((c) => c.total > 0)
+    .map((c) => ({
+      name: CATEGORY_META[c.category]?.label || c.category,
+      value: c.total,
+      color: CHART_COLORS[c.category] || '#64748b',
+    }));
+
+  const avgPerSession = data.totals.settled_sessions > 0
+    ? Math.round(data.totals.total_spent / data.totals.settled_sessions)
+    : 0;
+
+  return (
+    <div className="space-y-4">
+      {/* KPI row */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card className="p-4">
+          <p className="text-xs text-muted-foreground">Buổi đã chốt</p>
+          <p className="mt-1 font-mono text-xl font-bold text-foreground">{data.totals.settled_sessions}</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-muted-foreground">Tổng chi đã chốt</p>
+          <Amount value={data.totals.total_spent} className="mt-1 block text-xl font-bold text-foreground" />
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-muted-foreground">Trung bình / buổi</p>
+          <Amount value={avgPerSession} className="mt-1 block text-xl font-bold text-primary" />
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-muted-foreground">Tổng thực thu / chi quỹ</p>
+          <div className="mt-1 space-y-0.5 text-xs font-semibold">
+            <div className="text-positive">Thu: <Amount value={data.totals.total_cash_in} /></div>
+            <div className="text-negative">Chi: <Amount value={data.totals.total_cash_out} /></div>
+          </div>
+        </Card>
+      </div>
+
+      {/* Charts */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="p-4 lg:col-span-2">
+          <h2 className="mb-3 text-sm font-semibold text-foreground">Chi phí theo tháng (6 tháng gần nhất)</h2>
+          {data.monthlyExpenses.length === 0 ? (
+            <p className="py-12 text-center text-xs text-muted-foreground">Chưa có buổi đánh đã chốt để thống kê.</p>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.monthlyExpenses} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} />
+                  <YAxis tickFormatter={formatShortVND} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} width={48} />
+                  <Tooltip
+                    formatter={(val: any, name: any) => [formatVND(Number(val)), String(name)]}
+                    contentStyle={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '0.75rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Bar dataKey="court" name="Tiền sân" stackId="a" fill="#2563eb" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="shuttle" name="Tiền cầu" stackId="a" fill="#d97706" />
+                  <Bar dataKey="food" name="Ăn uống" stackId="a" fill="#059669" />
+                  <Bar dataKey="drink" name="Nước uống" stackId="a" fill="#0284c7" />
+                  <Bar dataKey="other" name="Khác" stackId="a" fill="#64748b" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-4">
+          <h2 className="mb-3 text-sm font-semibold text-foreground">Cơ cấu chi phí</h2>
+          {pieData.length === 0 ? (
+            <p className="py-12 text-center text-xs text-muted-foreground">Chưa có dữ liệu.</p>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={pieData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="48%"
+                    innerRadius={48}
+                    outerRadius={76}
+                    paddingAngle={2}
+                  >
+                    {pieData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(val: any) => formatVND(Number(val))}
+                    contentStyle={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '0.75rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Cashflow & Top Attendance */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-4">
+          <h2 className="mb-3 text-sm font-semibold text-foreground">Dòng tiền thực tế vào / ra quỹ</h2>
+          {data.cashflowMonthly.length === 0 ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">Chưa có dòng tiền thực tế.</p>
+          ) : (
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.cashflowMonthly}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} />
+                  <YAxis tickFormatter={formatShortVND} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} width={48} />
+                  <Tooltip
+                    formatter={(val: any, name: any) => [formatVND(Number(val)), String(name)]}
+                    contentStyle={{
+                      background: 'var(--card)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '0.75rem',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Bar dataKey="inflow" name="Thu vào quỹ" fill="#059669" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="outflow" name="Chi từ quỹ" fill="#dc2626" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-4">
+          <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <Trophy className="h-4 w-4 text-warning" /> Thành viên chuyên cần
+          </h2>
+          {data.topAttendance.length === 0 ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">Chưa có dữ liệu điểm danh đã chốt.</p>
+          ) : (
+            <div className="divide-y divide-border">
+              {data.topAttendance.map((m, idx) => (
+                <div key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-5 font-mono text-xs font-bold text-muted-foreground">#{idx + 1}</span>
+                    <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-foreground">{m.name}</p>
+                      {m.guests_brought > 0 && (
+                        <p className="text-[11px] text-muted-foreground">Đã dẫn {m.guests_brought} khách</p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-primary">{m.sessions_played} buổi</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {isAdmin && (
+        <Card className="p-4">
+          <h3 className="text-sm font-semibold text-foreground mb-2">Xuất báo cáo (Excel / Google Sheets)</h3>
+          <div className="flex flex-wrap gap-2">
+            <a href="/api/admin/export/csv/ledger">
+              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Sổ quỹ CSV</Button>
+            </a>
+            <a href="/api/admin/export/csv/members">
+              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Công nợ TV CSV</Button>
+            </a>
+            <a href="/api/admin/export/csv/sessions">
+              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Buổi đánh CSV</Button>
+            </a>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,323 @@
+import React, { useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  CalendarDays,
+  Users,
+  BookOpenText,
+  BarChart3,
+  Settings,
+  Sun,
+  Moon,
+  Lock,
+  ShieldCheck,
+} from 'lucide-react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { ToastProvider } from './components/ui';
+import { DashboardPage } from './pages/DashboardPage';
+import { SessionsPage } from './pages/SessionsPage';
+import { SessionDetailPage } from './pages/SessionDetailPage';
+import { MembersPage } from './pages/MembersPage';
+import { LedgerPage } from './pages/LedgerPage';
+import { StatsPage } from './pages/StatsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { AdminAuthPage } from './pages/AdminAuthPage';
+import { api } from './api';
+
+type NavTab = 'dashboard' | 'sessions' | 'members' | 'ledger' | 'stats' | 'settings' | 'auth';
+
+const TAB_TITLES: Record<NavTab, string> = {
+  dashboard: 'Tổng quan quỹ',
+  sessions: 'Buổi đánh',
+  members: 'Thành viên',
+  ledger: 'Sổ quỹ',
+  stats: 'Thống kê',
+  settings: 'Cài đặt & Sao lưu',
+  auth: 'Quản trị Admin',
+};
+
+function AppShell() {
+  const { isAdmin, needsSetup, admin } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [externalMemberId, setExternalMemberId] = useState<number | null>(null);
+  const [createSessionTrigger, setCreateSessionTrigger] = useState(0);
+  const [quickLedger, setQuickLedger] = useState<{
+    type: 'FUND_CONTRIBUTION' | 'MEMBER_REFUND';
+    memberId?: number;
+    amount?: number;
+  } | null>(null);
+  const [clubName, setClubName] = useState('Quỹ Cầu Lông');
+
+  useEffect(() => {
+    api
+      .get('/api/overview')
+      .then((res) => {
+        if (res?.clubInfo?.name) setClubName(res.clubInfo.name);
+      })
+      .catch(() => {});
+  }, [activeTab]);
+
+  const navigate = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (tab !== 'sessions') setSelectedSessionId(null);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const openSession = (id: number) => {
+    setSelectedSessionId(id);
+    setActiveTab('sessions');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const openMember = (id: number) => {
+    setExternalMemberId(id);
+    setActiveTab('members');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handleQuickAction = (action: 'new-session' | 'new-contribution' | 'new-refund') => {
+    if (action === 'new-session') {
+      setSelectedSessionId(null);
+      setActiveTab('sessions');
+      setCreateSessionTrigger((n) => n + 1);
+    } else if (action === 'new-contribution') {
+      setQuickLedger({ type: 'FUND_CONTRIBUTION' });
+      setActiveTab('ledger');
+    } else if (action === 'new-refund') {
+      setQuickLedger({ type: 'MEMBER_REFUND' });
+      setActiveTab('ledger');
+    }
+  };
+
+  const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
+    { id: 'dashboard', label: 'Tổng quan', icon: <LayoutDashboard className="h-5 w-5" /> },
+    { id: 'sessions', label: 'Buổi đánh', icon: <CalendarDays className="h-5 w-5" /> },
+    { id: 'members', label: 'Thành viên', icon: <Users className="h-5 w-5" /> },
+    { id: 'ledger', label: 'Sổ quỹ', icon: <BookOpenText className="h-5 w-5" /> },
+    { id: 'stats', label: 'Thống kê', icon: <BarChart3 className="h-5 w-5" /> },
+  ];
+
+  const pageTitle = selectedSessionId ? 'Chi tiết buổi đánh' : TAB_TITLES[activeTab];
+
+  return (
+    <div className="flex min-h-dvh bg-background text-foreground">
+      {/* Desktop Sidebar (ZFlow sidebar tokens) */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex sticky top-0 h-dvh">
+        <div className="flex items-center gap-3 border-b border-sidebar-border px-5 py-4">
+          <img src="/icons/icon.svg" alt="Logo" className="h-9 w-9 rounded-xl shadow-xs" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-sidebar-foreground">{clubName}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {isAdmin ? `Admin: ${admin?.username}` : 'Chế độ xem minh bạch'}
+            </p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3">
+          {navItems.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigate(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground/80 hover:bg-secondary hover:text-foreground'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+
+          {isAdmin && (
+            <button
+              onClick={() => navigate('settings')}
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                  : 'text-sidebar-foreground/80 hover:bg-secondary hover:text-foreground'
+              }`}
+            >
+              <Settings className="h-5 w-5" />
+              <span>Cài đặt &amp; Sao lưu</span>
+            </button>
+          )}
+        </nav>
+
+        <div className="space-y-2 border-t border-sidebar-border p-3">
+          <button
+            onClick={toggleTheme}
+            className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+          >
+            <span>{theme === 'dark' ? 'Giao diện tối' : 'Giao diện sáng'}</span>
+            {theme === 'dark' ? <Moon className="h-4 w-4 text-primary" /> : <Sun className="h-4 w-4 text-warning" />}
+          </button>
+          {!isAdmin && (
+            <button
+              onClick={() => navigate('auth')}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-3.5 py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 cursor-pointer"
+            >
+              {needsSetup ? <ShieldCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              <span>{needsSetup ? 'Thiết lập Admin' : 'Đăng nhập Admin'}</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top App Bar */}
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img src="/icons/icon.svg" alt="Logo" className="h-8 w-8 rounded-lg md:hidden" />
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold text-foreground sm:text-lg">{pageTitle}</h1>
+              <p className="text-[11px] text-muted-foreground md:hidden truncate">
+                {clubName} · {isAdmin ? 'Admin' : 'Xem công khai'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={toggleTheme}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted md:hidden cursor-pointer"
+              aria-label="Đổi giao diện sáng/tối"
+            >
+              {theme === 'dark' ? <Moon className="h-4 w-4 text-primary" /> : <Sun className="h-4 w-4 text-warning" />}
+            </button>
+            {isAdmin ? (
+              <button
+                onClick={() => navigate('settings')}
+                className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium cursor-pointer ${
+                  activeTab === 'settings'
+                    ? 'border-primary bg-accent text-accent-foreground'
+                    : 'border-border bg-card text-foreground hover:bg-muted'
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 text-positive" />
+                <span className="hidden sm:inline">Quản trị</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => navigate('auth')}
+                className="flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 cursor-pointer"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>{needsSetup ? 'Thiết lập' : 'Admin'}</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Page body */}
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-8">
+          {activeTab === 'dashboard' && (
+            <DashboardPage
+              onNavigate={(t) => navigate(t as NavTab)}
+              onOpenSession={openSession}
+              onOpenMember={openMember}
+              onQuickAction={handleQuickAction}
+            />
+          )}
+
+          {activeTab === 'sessions' && !selectedSessionId && (
+            <SessionsPage
+              onOpenSession={openSession}
+              openCreateTrigger={createSessionTrigger}
+              onClearTrigger={() => setCreateSessionTrigger(0)}
+            />
+          )}
+
+          {activeTab === 'sessions' && selectedSessionId && (
+            <SessionDetailPage
+              sessionId={selectedSessionId}
+              onBack={() => setSelectedSessionId(null)}
+              onOpenMember={openMember}
+            />
+          )}
+
+          {activeTab === 'members' && (
+            <MembersPage
+              externalMemberId={externalMemberId}
+              onClearExternalMember={() => setExternalMemberId(null)}
+              onQuickLedger={(type, memberId, amount) => {
+                setQuickLedger({ type, memberId, amount });
+                setActiveTab('ledger');
+              }}
+            />
+          )}
+
+          {activeTab === 'ledger' && (
+            <LedgerPage
+              quickAction={quickLedger}
+              onClearQuickAction={() => setQuickLedger(null)}
+            />
+          )}
+
+          {activeTab === 'stats' && <StatsPage />}
+
+          {activeTab === 'settings' && isAdmin && (
+            <SettingsPage onLoggedOut={() => navigate('dashboard')} />
+          )}
+
+          {activeTab === 'settings' && !isAdmin && (
+            <AdminAuthPage
+              onSuccess={() => navigate('settings')}
+              onBack={() => navigate('dashboard')}
+            />
+          )}
+
+          {activeTab === 'auth' && (
+            <AdminAuthPage
+              onSuccess={() => navigate('dashboard')}
+              onBack={() => navigate('dashboard')}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (App-like PWA feel) */}
+      <nav
+        className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 border-t border-border bg-card/95 backdrop-blur-md pb-safe md:hidden"
+        aria-label="Điều hướng chính"
+      >
+        {navItems.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => navigate(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+                active ? 'text-primary' : 'text-muted-foreground'
+              }`}
+            >
+              <span className={`flex h-7 w-11 items-center justify-center rounded-full ${active ? 'bg-accent' : ''}`}>
+                {item.icon}
+              </span>
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <AppShell />
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
+  );
+}

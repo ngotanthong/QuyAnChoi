@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="116" fill="#2563EB"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="6"/>
+  <!-- Shuttlecock feathers -->
+  <path d="M180 120 L226 300 L286 300 L332 120 Q256 96 180 120 Z" fill="rgba(255,255,255,0.96)"/>
+  <line x1="214" y1="112" x2="238" y2="296" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+  <line x1="256" y1="106" x2="256" y2="296" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+  <line x1="298" y1="112" x2="274" y2="296" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+  <!-- Bands -->
+  <path d="M196 186 Q256 172 316 186" stroke="#60A5FA" stroke-width="12" stroke-linecap="round" fill="none"/>
+  <path d="M210 242 Q256 230 302 242" stroke="#60A5FA" stroke-width="12" stroke-linecap="round" fill="none"/>
+  <!-- Cork base -->
+  <path d="M218 302 H294 V332 C294 374 218 374 218 332 Z" fill="#FFFFFF"/>
+  <path d="M218 302 H294 V318 H218 Z" fill="#DBEAFE"/>
+  <!-- Small subtle coin/ring badge -->
+  <circle cx="372" cy="364" r="56" fill="#10B981" stroke="#2563EB" stroke-width="12"/>
+  <text x="372" y="384" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="56" font-weight="800" fill="#FFFFFF">₫</text>
+</svg>
