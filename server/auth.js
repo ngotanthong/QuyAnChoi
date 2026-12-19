@@ -38,19 +38,17 @@ export function parseCookies(cookieHeader) {
   return out;
 }
 
-export function createSession(db, adminId, req) {
+export async function createSession(db, adminId, req) {
   const rawToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = hashToken(rawToken);
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_TTL_MS);
 
-  // Clean expired sessions opportunistically
-  db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?').run(now.toISOString());
+  await db.run('DELETE FROM admin_sessions WHERE expires_at <= ?', now.toISOString());
 
-  db.prepare(`
-    INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at, user_agent, ip)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at, user_agent, ip)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     tokenHash,
     adminId,
     now.toISOString(),
@@ -62,40 +60,46 @@ export function createSession(db, adminId, req) {
   return { token: rawToken, expiresAt: expires };
 }
 
-export function getAdminFromRequest(db, req) {
+export async function getAdminFromRequest(db, req) {
   const cookies = parseCookies(req.headers.cookie);
   const token = cookies[SESSION_COOKIE_NAME];
   if (!token) return null;
 
   const tokenHash = hashToken(token);
-  const row = db.prepare(`
-    SELECT a.id, a.username, a.display_name, s.expires_at, s.token_hash
-    FROM admin_sessions s
-    JOIN admins a ON a.id = s.admin_id
-    WHERE s.token_hash = ?
-  `).get(tokenHash);
+  const row = await db.get(
+    `SELECT a.id, a.username, a.display_name, s.expires_at, s.token_hash
+     FROM admin_sessions s
+     JOIN admins a ON a.id = s.admin_id
+     WHERE s.token_hash = ?`,
+    tokenHash
+  );
 
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
-    db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(tokenHash);
+    await db.run('DELETE FROM admin_sessions WHERE token_hash = ?', tokenHash);
     return null;
   }
 
   return {
-    id: row.id,
+    id: Number(row.id),
     username: row.username,
     displayName: row.display_name,
     tokenHash: row.token_hash,
   };
 }
 
-export function revokeSession(db, tokenHash) {
+export async function revokeSession(db, tokenHash) {
   if (!tokenHash) return;
-  db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(tokenHash);
+  await db.run('DELETE FROM admin_sessions WHERE token_hash = ?', tokenHash);
+}
+
+function shouldUseSecureCookie() {
+  if (process.env.COOKIE_SECURE === 'true') return true;
+  if (process.env.COOKIE_SECURE === 'false') return false;
+  return process.env.VERCEL === '1';
 }
 
 export function setSessionCookie(res, token, expiresAt) {
-  const isSecure = process.env.COOKIE_SECURE === 'true';
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
@@ -104,12 +108,11 @@ export function setSessionCookie(res, token, expiresAt) {
     `Expires=${expiresAt.toUTCString()}`,
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
-  if (isSecure) parts.push('Secure');
+  if (shouldUseSecureCookie()) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 export function clearSessionCookie(res) {
-  const isSecure = process.env.COOKIE_SECURE === 'true';
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
@@ -117,7 +120,7 @@ export function clearSessionCookie(res) {
     'SameSite=Lax',
     'Max-Age=0',
   ];
-  if (isSecure) parts.push('Secure');
+  if (shouldUseSecureCookie()) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
@@ -129,22 +132,23 @@ export function getClientIp(req) {
   return String(req?.socket?.remoteAddress || '').slice(0, 64);
 }
 
-export function bootstrapAdminFromEnv(db) {
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
-  if (count > 0) return;
+export async function bootstrapAdminFromEnv(db) {
+  const row = await db.get('SELECT COUNT(*) AS cnt FROM admins');
+  if (Number(row?.cnt || 0) > 0) return;
 
   const username = (process.env.ADMIN_USERNAME || '').trim();
   const password = process.env.ADMIN_PASSWORD || '';
   if (username && password.length >= 8) {
-    db.prepare(`
-      INSERT INTO admins (username, password_hash, display_name)
-      VALUES (?, ?, ?)
-    `).run(username, hashPassword(password), username);
+    await db.run(
+      `INSERT INTO admins (username, password_hash, display_name) VALUES (?, ?, ?)`,
+      username,
+      hashPassword(password),
+      username
+    );
     console.log(`[Auth] Đã khởi tạo tài khoản Admin "${username}" từ biến môi trường.`);
   }
 }
 
-// In-memory login rate limiter (max 10 attempts per 15 min per IP)
 const loginAttempts = new Map();
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
@@ -177,12 +181,16 @@ export function clearLoginFailures(ip) {
 }
 
 export function requireAdmin(db) {
-  return (req, res, next) => {
-    const admin = getAdminFromRequest(db, req);
-    if (!admin) {
-      return res.status(401).json({ error: 'Vui lòng đăng nhập Admin để thực hiện thao tác này.' });
+  return async (req, res, next) => {
+    try {
+      const admin = await getAdminFromRequest(db, req);
+      if (!admin) {
+        return res.status(401).json({ error: 'Vui lòng đăng nhập Admin để thực hiện thao tác này.' });
+      }
+      req.admin = admin;
+      next();
+    } catch (err) {
+      next(err);
     }
-    req.admin = admin;
-    next();
   };
 }

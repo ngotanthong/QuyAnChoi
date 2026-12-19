@@ -35,9 +35,10 @@ const changePasswordSchema = z.object({
 export function createAuthRouter(db) {
   const router = express.Router();
 
-  router.get('/me', (req, res) => {
-    const adminCount = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
-    const admin = getAdminFromRequest(db, req);
+  router.get('/me', async (req, res) => {
+    const row = await db.get('SELECT COUNT(*) AS cnt FROM admins');
+    const adminCount = Number(row?.cnt || 0);
+    const admin = await getAdminFromRequest(db, req);
     res.json({
       needsSetup: adminCount === 0,
       authenticated: Boolean(admin),
@@ -45,9 +46,9 @@ export function createAuthRouter(db) {
     });
   });
 
-  router.post('/setup', (req, res) => {
-    const adminCount = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
-    if (adminCount > 0) {
+  router.post('/setup', async (req, res) => {
+    const row = await db.get('SELECT COUNT(*) AS cnt FROM admins');
+    if (Number(row?.cnt || 0) > 0) {
       return res.status(409).json({ error: 'Hệ thống đã có tài khoản Admin. Vui lòng đăng nhập.' });
     }
     const parsed = setupSchema.safeParse(req.body);
@@ -56,16 +57,18 @@ export function createAuthRouter(db) {
     }
     const { username, password, displayName } = parsed.data;
     const hash = hashPassword(password);
-    const result = db.prepare(`
-      INSERT INTO admins (username, password_hash, display_name)
-      VALUES (?, ?, ?)
-    `).run(username, hash, displayName || username);
+    const result = await db.run(
+      `INSERT INTO admins (username, password_hash, display_name) VALUES (?, ?, ?)`,
+      username,
+      hash,
+      displayName || username
+    );
 
-    const adminId = Number(result.lastInsertRowid);
-    const { token, expiresAt } = createSession(db, adminId, req);
+    const adminId = result.lastInsertRowid;
+    const { token, expiresAt } = await createSession(db, adminId, req);
     setSessionCookie(res, token, expiresAt);
 
-    writeAuditLog(db, {
+    await writeAuditLog(db, {
       action: 'ADMIN_SETUP',
       entityType: 'admin',
       entityId: adminId,
@@ -81,7 +84,7 @@ export function createAuthRouter(db) {
     });
   });
 
-  router.post('/login', (req, res) => {
+  router.post('/login', async (req, res) => {
     const ip = getClientIp(req);
     const limit = checkLoginRateLimit(ip);
     if (!limit.allowed) {
@@ -96,35 +99,36 @@ export function createAuthRouter(db) {
     }
 
     const { username, password } = parsed.data;
-    const row = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
+    const row = await db.get('SELECT * FROM admins WHERE username = ?', username);
     if (!row || !verifyPassword(password, row.password_hash)) {
       recordLoginFailure(ip);
       return res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không đúng.' });
     }
 
     clearLoginFailures(ip);
-    const { token, expiresAt } = createSession(db, row.id, req);
+    const adminId = Number(row.id);
+    const { token, expiresAt } = await createSession(db, adminId, req);
     setSessionCookie(res, token, expiresAt);
 
-    writeAuditLog(db, {
+    await writeAuditLog(db, {
       action: 'ADMIN_LOGIN',
       entityType: 'admin',
-      entityId: row.id,
+      entityId: adminId,
       actor: row.username,
       ip,
     });
 
     res.json({
       authenticated: true,
-      admin: { id: row.id, username: row.username, displayName: row.display_name },
+      admin: { id: adminId, username: row.username, displayName: row.display_name },
     });
   });
 
-  router.post('/logout', (req, res) => {
-    const admin = getAdminFromRequest(db, req);
+  router.post('/logout', async (req, res) => {
+    const admin = await getAdminFromRequest(db, req);
     if (admin) {
-      revokeSession(db, admin.tokenHash);
-      writeAuditLog(db, {
+      await revokeSession(db, admin.tokenHash);
+      await writeAuditLog(db, {
         action: 'ADMIN_LOGOUT',
         entityType: 'admin',
         entityId: admin.id,
@@ -136,24 +140,29 @@ export function createAuthRouter(db) {
     res.json({ ok: true });
   });
 
-  router.post('/change-password', requireAdmin(db), (req, res) => {
+  router.post('/change-password', requireAdmin(db), async (req, res) => {
     const parsed = changePasswordSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu không hợp lệ.' });
     }
     const { currentPassword, newPassword } = parsed.data;
-    const row = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+    const row = await db.get('SELECT * FROM admins WHERE id = ?', req.admin.id);
     if (!row || !verifyPassword(currentPassword, row.password_hash)) {
       return res.status(400).json({ error: 'Mật khẩu hiện tại không đúng.' });
     }
-    db.prepare(`UPDATE admins SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`)
-      .run(hashPassword(newPassword), req.admin.id);
+    await db.run(
+      `UPDATE admins SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+      hashPassword(newPassword),
+      req.admin.id
+    );
 
-    // Revoke other sessions for safety
-    db.prepare('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash != ?')
-      .run(req.admin.id, req.admin.tokenHash);
+    await db.run(
+      'DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash != ?',
+      req.admin.id,
+      req.admin.tokenHash
+    );
 
-    writeAuditLog(db, {
+    await writeAuditLog(db, {
       action: 'ADMIN_CHANGE_PASSWORD',
       entityType: 'admin',
       entityId: req.admin.id,

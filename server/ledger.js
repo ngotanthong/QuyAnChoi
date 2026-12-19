@@ -1,30 +1,30 @@
 import { calculateSessionSettlement } from './calc.js';
 import { withTransaction, writeAuditLog } from './db.js';
 
-function generateLedgerCode(db) {
-  const row = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM ledger_entries').get();
-  let seq = (row?.max_id || 0) + 1;
+async function generateLedgerCode(db) {
+  const row = await db.get('SELECT COALESCE(MAX(id), 0) AS max_id FROM ledger_entries');
+  let seq = Number(row?.max_id || 0) + 1;
   while (true) {
     const code = `GD${String(seq).padStart(3, '0')}`;
-    const exists = db.prepare('SELECT 1 FROM ledger_entries WHERE code = ?').get(code);
+    const exists = await db.get('SELECT 1 FROM ledger_entries WHERE code = ?', code);
     if (!exists) return code;
     seq += 1;
   }
 }
 
-export function generateSessionCode(db) {
-  const row = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM sessions').get();
-  let seq = (row?.max_id || 0) + 1;
+export async function generateSessionCode(db) {
+  const row = await db.get('SELECT COALESCE(MAX(id), 0) AS max_id FROM sessions');
+  let seq = Number(row?.max_id || 0) + 1;
   while (true) {
     const code = `B${String(seq).padStart(2, '0')}`;
-    const exists = db.prepare('SELECT 1 FROM sessions WHERE code = ?').get(code);
+    const exists = await db.get('SELECT 1 FROM sessions WHERE code = ?', code);
     if (!exists) return code;
     seq += 1;
   }
 }
 
-export function getSettings(db) {
-  const rows = db.prepare('SELECT key, value_json FROM app_settings').all();
+export async function getSettings(db) {
+  const rows = await db.all('SELECT key, value_json FROM app_settings');
   const out = {};
   for (const r of rows) {
     try {
@@ -36,13 +36,13 @@ export function getSettings(db) {
   return out;
 }
 
-export function getFundSummary(db) {
-  const cashRow = db.prepare(`
+export async function getFundSummary(db) {
+  const cashRow = await db.get(`
     SELECT COALESCE(SUM(fund_cash_delta), 0) AS cash_balance
     FROM ledger_entries
-  `).get();
+  `);
 
-  const memberBalances = db.prepare(`
+  const memberBalances = (await db.all(`
     SELECT
       m.id,
       m.name,
@@ -59,10 +59,18 @@ export function getFundSummary(db) {
     LEFT JOIN ledger_entries l ON l.member_id = m.id
     GROUP BY m.id
     ORDER BY m.is_active DESC, balance ASC, m.name ASC
-  `).all();
+  `)).map((m) => ({
+    ...m,
+    id: Number(m.id),
+    is_active: Number(m.is_active),
+    balance: Number(m.balance || 0),
+    total_contributed: Number(m.total_contributed || 0),
+    total_advanced: Number(m.total_advanced || 0),
+    total_refunded: Number(m.total_refunded || 0),
+  }));
 
-  let totalReceivable = 0; // members owe fund (balance < 0)
-  let totalPayable = 0;    // fund owes members (balance > 0)
+  let totalReceivable = 0;
+  let totalPayable = 0;
   let debtorsCount = 0;
   let creditorsCount = 0;
 
@@ -76,42 +84,49 @@ export function getFundSummary(db) {
     }
   }
 
-  const netEquityRow = db.prepare(`
+  const netEquityRow = await db.get(`
     SELECT COALESCE(SUM(fund_cash_delta - member_balance_delta), 0) AS net_equity
     FROM ledger_entries
-  `).get();
+  `);
 
-  const counts = db.prepare(`
+  const counts = await db.get(`
     SELECT
       (SELECT COUNT(*) FROM members WHERE is_active = 1) AS active_members,
       (SELECT COUNT(*) FROM sessions WHERE is_deleted = 0) AS total_sessions,
       (SELECT COUNT(*) FROM sessions WHERE status = 'SETTLED' AND is_deleted = 0) AS settled_sessions,
       (SELECT COUNT(*) FROM sessions WHERE status = 'DRAFT' AND is_deleted = 0) AS draft_sessions,
       (SELECT COUNT(*) FROM ledger_entries) AS ledger_count
-  `).get();
+  `);
 
   return {
-    fundCashBalance: cashRow.cash_balance,
+    fundCashBalance: Number(cashRow?.cash_balance || 0),
     totalReceivable,
     totalPayable,
-    netFundEquity: netEquityRow.net_equity,
+    netFundEquity: Number(netEquityRow?.net_equity || 0),
     debtorsCount,
     creditorsCount,
-    counts,
+    counts: {
+      active_members: Number(counts?.active_members || 0),
+      total_sessions: Number(counts?.total_sessions || 0),
+      settled_sessions: Number(counts?.settled_sessions || 0),
+      draft_sessions: Number(counts?.draft_sessions || 0),
+      ledger_count: Number(counts?.ledger_count || 0),
+    },
     memberBalances,
   };
 }
 
-export function getMemberBalance(db, memberId) {
-  const row = db.prepare(`
-    SELECT COALESCE(SUM(member_balance_delta), 0) AS balance
-    FROM ledger_entries
-    WHERE member_id = ?
-  `).get(memberId);
-  return row ? row.balance : 0;
+export async function getMemberBalance(db, memberId) {
+  const row = await db.get(
+    `SELECT COALESCE(SUM(member_balance_delta), 0) AS balance
+     FROM ledger_entries
+     WHERE member_id = ?`,
+    memberId
+  );
+  return row ? Number(row.balance || 0) : 0;
 }
 
-export function insertLedgerEntry(db, {
+export async function insertLedgerEntry(db, {
   entryType,
   memberId = null,
   sessionId = null,
@@ -132,25 +147,23 @@ export function insertLedgerEntry(db, {
     throw new Error('Số tiền giao dịch không hợp lệ.');
   }
 
-  // Idempotency guard: if key already exists, return existing entry (do not duplicate!)
   if (idempotencyKey) {
-    const existing = db.prepare('SELECT * FROM ledger_entries WHERE idempotency_key = ?').get(idempotencyKey);
+    const existing = await db.get('SELECT * FROM ledger_entries WHERE idempotency_key = ?', idempotencyKey);
     if (existing) {
       return { entry: existing, duplicate: true };
     }
   }
 
-  const code = generateLedgerCode(db);
+  const code = await generateLedgerCode(db);
   const ts = occurredAt || new Date().toISOString();
 
-  const res = db.prepare(`
-    INSERT INTO ledger_entries (
+  const res = await db.run(
+    `INSERT INTO ledger_entries (
       code, entry_type, member_id, session_id, expense_id,
       amount, fund_cash_delta, member_balance_delta,
       payment_method, reference_code, description,
       reversal_of_id, idempotency_key, occurred_at, created_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     code,
     entryType,
     memberId,
@@ -168,46 +181,47 @@ export function insertLedgerEntry(db, {
     createdBy
   );
 
-  const entry = db.prepare('SELECT * FROM ledger_entries WHERE id = ?').get(res.lastInsertRowid);
+  const entry = await db.get('SELECT * FROM ledger_entries WHERE id = ?', res.lastInsertRowid);
   return { entry, duplicate: false };
 }
 
-export function checkSessionDeletable(db, session) {
-  if (!session || session.is_deleted) {
+export async function checkSessionDeletable(db, session) {
+  if (!session || Number(session.is_deleted)) {
     return { canDelete: false, reason: 'Buổi đánh không tồn tại hoặc đã bị xóa.' };
   }
   if (session.status === 'DRAFT') {
     return { canDelete: true, reason: null };
   }
-  // For a settled session, allow deletion only if no member payment/refund occurred at or after settlement time
   const settledAt = session.settled_at || session.updated_at || session.created_at;
-  const paymentRow = db.prepare(`
-    SELECT COUNT(*) AS cnt
-    FROM ledger_entries
-    WHERE entry_type IN ('FUND_CONTRIBUTION', 'MEMBER_REFUND')
-      AND created_at >= datetime(?)
-      AND reversal_of_id IS NULL
-      AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of_id = ledger_entries.id)
-  `).get(settledAt);
-  if (paymentRow && paymentRow.cnt > 0) {
+  const paymentRow = await db.get(
+    `SELECT COUNT(*) AS cnt
+     FROM ledger_entries
+     WHERE entry_type IN ('FUND_CONTRIBUTION', 'MEMBER_REFUND')
+       AND created_at >= datetime(?)
+       AND reversal_of_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of_id = ledger_entries.id)`,
+    settledAt
+  );
+  const cnt = Number(paymentRow?.cnt || 0);
+  if (cnt > 0) {
     return {
       canDelete: false,
-      reason: `Đã có ${paymentRow.cnt} giao dịch thu/hoàn tiền sau khi chốt buổi này nên không thể xóa. Vui lòng dùng "Điều chỉnh sau chốt".`,
+      reason: `Đã có ${cnt} giao dịch thu/hoàn tiền sau khi chốt buổi này nên không thể xóa. Vui lòng dùng "Điều chỉnh sau chốt".`,
     };
   }
   return { canDelete: true, reason: null };
 }
 
-export function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = null }) {
-  return withTransaction(db, () => {
-    const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND is_deleted = 0').get(sessionId);
+export async function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = null }) {
+  return withTransaction(db, async (tx) => {
+    const session = await tx.get('SELECT * FROM sessions WHERE id = ? AND is_deleted = 0', sessionId);
     if (!session) {
       const err = new Error('Không tìm thấy buổi đánh.');
       err.status = 404;
       throw err;
     }
 
-    const check = checkSessionDeletable(db, session);
+    const check = await checkSessionDeletable(tx, session);
     if (!check.canDelete) {
       const err = new Error(check.reason);
       err.status = 409;
@@ -215,12 +229,12 @@ export function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = 
     }
 
     if (session.status === 'DRAFT') {
-      db.prepare('DELETE FROM session_drink_items WHERE session_id = ?').run(sessionId);
-      db.prepare('DELETE FROM session_expenses WHERE session_id = ?').run(sessionId);
-      db.prepare('DELETE FROM session_court_attendance WHERE session_id = ?').run(sessionId);
-      db.prepare('DELETE FROM session_food_attendance WHERE session_id = ?').run(sessionId);
-      db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
-      writeAuditLog(db, {
+      await tx.run('DELETE FROM session_drink_items WHERE session_id = ?', sessionId);
+      await tx.run('DELETE FROM session_expenses WHERE session_id = ?', sessionId);
+      await tx.run('DELETE FROM session_court_attendance WHERE session_id = ?', sessionId);
+      await tx.run('DELETE FROM session_food_attendance WHERE session_id = ?', sessionId);
+      await tx.run('DELETE FROM sessions WHERE id = ?', sessionId);
+      await writeAuditLog(tx, {
         action: 'SESSION_DRAFT_DELETE',
         entityType: 'session',
         entityId: sessionId,
@@ -232,29 +246,28 @@ export function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = 
       return { mode: 'HARD_DELETED', reversedCount: 0 };
     }
 
-    // SETTLED session with no payments received after settling:
-    // Reverse every non-reversed ledger entry linked to this session to preserve immutable ledger integrity!
-    const entries = db.prepare(`
-      SELECT l.*
-      FROM ledger_entries l
-      WHERE l.session_id = ?
-        AND l.entry_type != 'REVERSAL'
-        AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of_id = l.id)
-      ORDER BY l.id ASC
-    `).all(sessionId);
+    const entries = await tx.all(
+      `SELECT l.*
+       FROM ledger_entries l
+       WHERE l.session_id = ?
+         AND l.entry_type != 'REVERSAL'
+         AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of_id = l.id)
+       ORDER BY l.id ASC`,
+      sessionId
+    );
 
     const nowIso = new Date().toISOString();
     const delReason = reason?.trim() || 'Xóa buổi đánh (chưa thu tiền từ ai)';
 
     for (const orig of entries) {
-      insertLedgerEntry(db, {
+      await insertLedgerEntry(tx, {
         entryType: 'REVERSAL',
         memberId: orig.member_id,
         sessionId,
         expenseId: orig.expense_id,
         amount: orig.amount,
-        fundCashDelta: -orig.fund_cash_delta,
-        memberBalanceDelta: -orig.member_balance_delta,
+        fundCashDelta: -Number(orig.fund_cash_delta),
+        memberBalanceDelta: -Number(orig.member_balance_delta),
         paymentMethod: 'INTERNAL',
         description: `Hoàn tác do xóa buổi ${session.title}: ${delReason}`,
         reversalOfId: orig.id,
@@ -264,13 +277,18 @@ export function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = 
       });
     }
 
-    db.prepare(`
-      UPDATE sessions
-      SET is_deleted = 1, deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ?
-      WHERE id = ?
-    `).run(nowIso, actor, delReason, nowIso, sessionId);
+    await tx.run(
+      `UPDATE sessions
+       SET is_deleted = 1, deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ?
+       WHERE id = ?`,
+      nowIso,
+      actor,
+      delReason,
+      nowIso,
+      sessionId
+    );
 
-    writeAuditLog(db, {
+    await writeAuditLog(tx, {
       action: 'SESSION_SETTLED_DELETE',
       entityType: 'session',
       entityId: sessionId,
@@ -285,38 +303,42 @@ export function deleteSessionAtomic(db, { sessionId, actor, reason = null, ip = 
   });
 }
 
-export function loadSessionFullData(db, sessionId) {
-  const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND is_deleted = 0').get(sessionId);
+export async function loadSessionFullData(db, sessionId) {
+  const session = await db.get('SELECT * FROM sessions WHERE id = ? AND is_deleted = 0', sessionId);
   if (!session) return null;
-  const deleteCheck = checkSessionDeletable(db, session);
+  const deleteCheck = await checkSessionDeletable(db, session);
 
-  const members = db.prepare(`
+  const members = (await db.all(`
     SELECT m.*, COALESCE(SUM(l.member_balance_delta), 0) AS current_balance
     FROM members m
     LEFT JOIN ledger_entries l ON l.member_id = m.id
     GROUP BY m.id
     ORDER BY m.is_active DESC, m.name ASC
-  `).all();
-  const courtAttendance = db.prepare(`
-    SELECT * FROM session_court_attendance WHERE session_id = ?
-  `).all(sessionId);
-  const foodAttendance = db.prepare(`
-    SELECT * FROM session_food_attendance WHERE session_id = ?
-  `).all(sessionId);
-  const expenses = db.prepare(`
-    SELECT e.*, m.name AS payer_member_name
-    FROM session_expenses e
-    LEFT JOIN members m ON m.id = e.payer_member_id
-    WHERE e.session_id = ?
-    ORDER BY e.id ASC
-  `).all(sessionId);
-  const drinkItems = db.prepare(`
-    SELECT d.*, m.name AS member_name
-    FROM session_drink_items d
-    LEFT JOIN members m ON m.id = d.member_id
-    WHERE d.session_id = ?
-    ORDER BY d.id ASC
-  `).all(sessionId);
+  `)).map((m) => ({
+    ...m,
+    id: Number(m.id),
+    is_active: Number(m.is_active),
+    current_balance: Number(m.current_balance || 0),
+  }));
+
+  const courtAttendance = await db.all('SELECT * FROM session_court_attendance WHERE session_id = ?', sessionId);
+  const foodAttendance = await db.all('SELECT * FROM session_food_attendance WHERE session_id = ?', sessionId);
+  const expenses = await db.all(
+    `SELECT e.*, m.name AS payer_member_name
+     FROM session_expenses e
+     LEFT JOIN members m ON m.id = e.payer_member_id
+     WHERE e.session_id = ?
+     ORDER BY e.id ASC`,
+    sessionId
+  );
+  const drinkItems = await db.all(
+    `SELECT d.*, m.name AS member_name
+     FROM session_drink_items d
+     LEFT JOIN members m ON m.id = d.member_id
+     WHERE d.session_id = ?
+     ORDER BY d.id ASC`,
+    sessionId
+  );
 
   const preview = calculateSessionSettlement({
     session,
@@ -327,30 +349,38 @@ export function loadSessionFullData(db, sessionId) {
     drinkItems,
   });
 
-  const settlements = db.prepare(`
-    SELECT * FROM session_settlements WHERE session_id = ? ORDER BY version DESC
-  `).all(sessionId).map((s) => ({
-    ...s,
-    summary: JSON.parse(s.summary_json || '{}'),
-    lines: db.prepare(`
-      SELECT l.*, m.name AS member_name, m.gender AS member_gender, m.avatar_color
-      FROM session_settlement_lines l
-      LEFT JOIN members m ON m.id = l.member_id
-      WHERE l.settlement_id = ?
-      ORDER BY m.name ASC
-    `).all(s.id).map((line) => ({
-      ...line,
-      breakdown: JSON.parse(line.breakdown_json || '{}'),
-    })),
-  }));
+  const rawSettlements = await db.all(
+    'SELECT * FROM session_settlements WHERE session_id = ? ORDER BY version DESC',
+    sessionId
+  );
+  const settlements = [];
+  for (const s of rawSettlements) {
+    const rawLines = await db.all(
+      `SELECT l.*, m.name AS member_name, m.gender AS member_gender, m.avatar_color
+       FROM session_settlement_lines l
+       LEFT JOIN members m ON m.id = l.member_id
+       WHERE l.settlement_id = ?
+       ORDER BY m.name ASC`,
+      s.id
+    );
+    settlements.push({
+      ...s,
+      summary: JSON.parse(s.summary_json || '{}'),
+      lines: rawLines.map((line) => ({
+        ...line,
+        breakdown: JSON.parse(line.breakdown_json || '{}'),
+      })),
+    });
+  }
 
-  const ledgerEntries = db.prepare(`
-    SELECT l.*, m.name AS member_name
-    FROM ledger_entries l
-    LEFT JOIN members m ON m.id = l.member_id
-    WHERE l.session_id = ?
-    ORDER BY l.id DESC
-  `).all(sessionId);
+  const ledgerEntries = await db.all(
+    `SELECT l.*, m.name AS member_name
+     FROM ledger_entries l
+     LEFT JOIN members m ON m.id = l.member_id
+     WHERE l.session_id = ?
+     ORDER BY l.id DESC`,
+    sessionId
+  );
 
   return {
     session,
@@ -367,12 +397,9 @@ export function loadSessionFullData(db, sessionId) {
   };
 }
 
-/**
- * Atomically settle a DRAFT session for the first time (version = 1).
- */
-export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = null }) {
-  return withTransaction(db, () => {
-    const data = loadSessionFullData(db, sessionId);
+export async function settleSessionAtomic(db, { sessionId, actor, ip = null, note = null }) {
+  return withTransaction(db, async (tx) => {
+    const data = await loadSessionFullData(tx, sessionId);
     if (!data) {
       const err = new Error('Không tìm thấy buổi đánh.');
       err.status = 404;
@@ -394,10 +421,9 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
     const occurredAt = `${data.session.play_date}T20:00:00.000Z`;
     const nowIso = new Date().toISOString();
 
-    const sRes = db.prepare(`
-      INSERT INTO session_settlements (session_id, version, is_adjustment, reason, summary_json, created_by, created_at)
-      VALUES (?, ?, 0, ?, ?, ?, ?)
-    `).run(
+    const sRes = await tx.run(
+      `INSERT INTO session_settlements (session_id, version, is_adjustment, reason, summary_json, created_by, created_at)
+       VALUES (?, ?, 0, ?, ?, ?, ?)`,
       sessionId,
       version,
       note || 'Chốt quyết toán buổi đánh',
@@ -410,18 +436,15 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       actor,
       nowIso
     );
-    const settlementId = Number(sRes.lastInsertRowid);
-
-    const insertLine = db.prepare(`
-      INSERT INTO session_settlement_lines (
-        settlement_id, session_id, member_id,
-        court_share, shuttle_share, food_share, drink_share, other_share,
-        total_charge, advance_amount, net_delta, breakdown_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const settlementId = sRes.lastInsertRowid;
 
     for (const line of data.preview.lines) {
-      insertLine.run(
+      await tx.run(
+        `INSERT INTO session_settlement_lines (
+          settlement_id, session_id, member_id,
+          court_share, shuttle_share, food_share, drink_share, other_share,
+          total_charge, advance_amount, net_delta, breakdown_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         settlementId,
         sessionId,
         line.memberId,
@@ -437,19 +460,18 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       );
     }
 
-    // 1. Record payer advances / fund direct expenses (idempotent per expense!)
     for (const exp of data.expenses) {
       const amt = Math.round(Number(exp.amount || 0));
       if (amt <= 0) continue;
       if (exp.payer_type === 'MEMBER' && exp.payer_member_id) {
-        insertLedgerEntry(db, {
+        await insertLedgerEntry(tx, {
           entryType: 'MEMBER_ADVANCE',
           memberId: exp.payer_member_id,
           sessionId,
           expenseId: exp.id,
           amount: amt,
-          fundCashDelta: 0, // Cash did NOT leave fund! Member paid out of pocket.
-          memberBalanceDelta: amt, // Fund now owes member +amt
+          fundCashDelta: 0,
+          memberBalanceDelta: amt,
           paymentMethod: 'INTERNAL',
           description: `${data.session.title} · Ứng tiền: ${exp.title}`,
           idempotencyKey: `session:${sessionId}:exp:${exp.id}:payer`,
@@ -457,13 +479,13 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
           createdBy: actor,
         });
       } else {
-        insertLedgerEntry(db, {
+        await insertLedgerEntry(tx, {
           entryType: 'FUND_DIRECT_EXPENSE',
           memberId: null,
           sessionId,
           expenseId: exp.id,
           amount: amt,
-          fundCashDelta: -amt, // Cash actually left the fund!
+          fundCashDelta: -amt,
           memberBalanceDelta: 0,
           paymentMethod: 'CASH',
           description: `${data.session.title} · Quỹ chi: ${exp.title}`,
@@ -474,7 +496,6 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       }
     }
 
-    // 2. Record member session charges
     for (const line of data.preview.lines) {
       if (line.totalCharge <= 0) continue;
       const parts = [];
@@ -484,7 +505,7 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       if (line.drinkShare > 0) parts.push(`Nước ${line.drinkShare.toLocaleString('vi-VN')}₫`);
       if (line.otherShare > 0) parts.push(`Khác ${line.otherShare.toLocaleString('vi-VN')}₫`);
 
-      insertLedgerEntry(db, {
+      await insertLedgerEntry(tx, {
         entryType: 'SESSION_CHARGE',
         memberId: line.memberId,
         sessionId,
@@ -499,13 +520,18 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       });
     }
 
-    db.prepare(`
-      UPDATE sessions
-      SET status = 'SETTLED', settlement_version = ?, settled_at = ?, settled_by = ?, updated_at = ?
-      WHERE id = ?
-    `).run(version, nowIso, actor, nowIso, sessionId);
+    await tx.run(
+      `UPDATE sessions
+       SET status = 'SETTLED', settlement_version = ?, settled_at = ?, settled_by = ?, updated_at = ?
+       WHERE id = ?`,
+      version,
+      nowIso,
+      actor,
+      nowIso,
+      sessionId
+    );
 
-    writeAuditLog(db, {
+    await writeAuditLog(tx, {
       action: 'SESSION_SETTLE',
       entityType: 'session',
       entityId: sessionId,
@@ -521,16 +547,11 @@ export function settleSessionAtomic(db, { sessionId, actor, ip = null, note = nu
       ip,
     });
 
-    return loadSessionFullData(db, sessionId);
+    return loadSessionFullData(tx, sessionId);
   });
 }
 
-/**
- * Create a formal ADJUSTMENT for an already-settled session.
- * Never edits/deletes past ledger entries! Computes exact delta from previous settlement version
- * and appends ADJUSTMENT ledger entries + new settlement version + immutable audit log.
- */
-export function adjustSettledSessionAtomic(db, {
+export async function adjustSettledSessionAtomic(db, {
   sessionId,
   reason,
   updates,
@@ -543,8 +564,8 @@ export function adjustSettledSessionAtomic(db, {
     throw err;
   }
 
-  return withTransaction(db, () => {
-    const beforeData = loadSessionFullData(db, sessionId);
+  return withTransaction(db, async (tx) => {
+    const beforeData = await loadSessionFullData(tx, sessionId);
     if (!beforeData) {
       const err = new Error('Không tìm thấy buổi đánh.');
       err.status = 404;
@@ -556,41 +577,41 @@ export function adjustSettledSessionAtomic(db, {
       throw err;
     }
 
-    const prevSettlement = beforeData.settlements[0]; // highest version
-    const prevVersion = beforeData.session.settlement_version;
+    const prevSettlement = beforeData.settlements[0];
+    const prevVersion = Number(beforeData.session.settlement_version);
     const nextVersion = prevVersion + 1;
     const nowIso = new Date().toISOString();
 
-    // Calculate previous net effects per member and for fund cash
     const prevChargeByMember = new Map();
     const prevAdvanceByMember = new Map();
     let prevFundPaid = 0;
 
     for (const line of prevSettlement.lines) {
-      prevChargeByMember.set(line.member_id, line.total_charge);
-      prevAdvanceByMember.set(line.member_id, line.advance_amount);
+      prevChargeByMember.set(Number(line.member_id), Number(line.total_charge));
+      prevAdvanceByMember.set(Number(line.member_id), Number(line.advance_amount));
     }
     const prevSummary = prevSettlement.summary || {};
     if (prevSummary.totals && typeof prevSummary.totals.totalPaidByFund === 'number') {
       prevFundPaid = prevSummary.totals.totalPaidByFund;
     }
 
-    // Apply requested changes inside the same atomic transaction
     if (typeof updates.shuttle_male_x2 === 'boolean') {
-      db.prepare('UPDATE sessions SET shuttle_male_x2 = ?, updated_at = ? WHERE id = ?')
-        .run(updates.shuttle_male_x2 ? 1 : 0, nowIso, sessionId);
+      await tx.run(
+        'UPDATE sessions SET shuttle_male_x2 = ?, updated_at = ? WHERE id = ?',
+        updates.shuttle_male_x2 ? 1 : 0,
+        nowIso,
+        sessionId
+      );
     }
 
     if (Array.isArray(updates.courtAttendance)) {
-      db.prepare('DELETE FROM session_court_attendance WHERE session_id = ?').run(sessionId);
-      const ins = db.prepare(`
-        INSERT INTO session_court_attendance
-          (session_id, member_id, present, guest_male_count, guest_female_count, guest_unspecified_count, guest_note, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `);
+      await tx.run('DELETE FROM session_court_attendance WHERE session_id = ?', sessionId);
       for (const r of updates.courtAttendance) {
         if (!r.present) continue;
-        ins.run(
+        await tx.run(
+          `INSERT INTO session_court_attendance
+            (session_id, member_id, present, guest_male_count, guest_female_count, guest_unspecified_count, guest_note, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           sessionId,
           r.member_id,
           1,
@@ -604,33 +625,26 @@ export function adjustSettledSessionAtomic(db, {
     }
 
     if (Array.isArray(updates.foodAttendance)) {
-      db.prepare('DELETE FROM session_food_attendance WHERE session_id = ?').run(sessionId);
-      const ins = db.prepare(`
-        INSERT INTO session_food_attendance (session_id, member_id, present, guest_count, guest_note, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `);
+      await tx.run('DELETE FROM session_food_attendance WHERE session_id = ?', sessionId);
       for (const r of updates.foodAttendance) {
         if (!r.present) continue;
-        ins.run(sessionId, r.member_id, 1, Math.max(0, Number(r.guest_count || 0)), r.guest_note || null, nowIso);
+        await tx.run(
+          `INSERT INTO session_food_attendance (session_id, member_id, present, guest_count, guest_note, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          sessionId,
+          r.member_id,
+          1,
+          Math.max(0, Number(r.guest_count || 0)),
+          r.guest_note || null,
+          nowIso
+        );
       }
     }
 
     if (Array.isArray(updates.expenses)) {
-      const existingExpenses = db.prepare('SELECT id FROM session_expenses WHERE session_id = ?').all(sessionId);
-      const existingIds = new Set(existingExpenses.map((e) => e.id));
+      const existingExpenses = await tx.all('SELECT id FROM session_expenses WHERE session_id = ?', sessionId);
+      const existingIds = new Set(existingExpenses.map((e) => Number(e.id)));
       const keptIds = new Set();
-
-      const updExp = db.prepare(`
-        UPDATE session_expenses
-        SET category = ?, title = ?, amount = ?, payer_type = ?, payer_member_id = ?,
-            allocation_rule = ?, allocation_config_json = ?, note = ?, updated_at = ?
-        WHERE id = ? AND session_id = ?
-      `);
-      const insExp = db.prepare(`
-        INSERT INTO session_expenses
-          (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule, allocation_config_json, note, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
 
       const expIdMap = new Map();
       let firstDrinkExpId = null;
@@ -642,7 +656,11 @@ export function adjustSettledSessionAtomic(db, {
 
         if (e.id != null && existingIds.has(Number(e.id))) {
           const eid = Number(e.id);
-          updExp.run(
+          await tx.run(
+            `UPDATE session_expenses
+             SET category = ?, title = ?, amount = ?, payer_type = ?, payer_member_id = ?,
+                 allocation_rule = ?, allocation_config_json = ?, note = ?, updated_at = ?
+             WHERE id = ? AND session_id = ?`,
             e.category,
             e.title,
             amt,
@@ -659,7 +677,10 @@ export function adjustSettledSessionAtomic(db, {
           expIdMap.set(eid, eid);
           if (e.category === 'DRINK' && firstDrinkExpId == null) firstDrinkExpId = eid;
         } else {
-          const res = insExp.run(
+          const res = await tx.run(
+            `INSERT INTO session_expenses
+              (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule, allocation_config_json, note, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             sessionId,
             e.category,
             e.title,
@@ -672,43 +693,42 @@ export function adjustSettledSessionAtomic(db, {
             nowIso,
             nowIso
           );
-          const newId = Number(res.lastInsertRowid);
+          const newId = res.lastInsertRowid;
           keptIds.add(newId);
           if (e.id != null) expIdMap.set(Number(e.id), newId);
           if (e.category === 'DRINK' && firstDrinkExpId == null) firstDrinkExpId = newId;
         }
       }
 
-      // Handle removed expenses without breaking immutable ledger FK references
-      const checkLedgerRef = db.prepare('SELECT COUNT(*) AS cnt FROM ledger_entries WHERE expense_id = ?');
       for (const oldId of existingIds) {
         if (!keptIds.has(oldId)) {
-          const refCount = checkLedgerRef.get(oldId).cnt;
-          if (refCount > 0) {
-            db.prepare(`
-              UPDATE session_expenses
-              SET amount = 0, note = COALESCE(note || ' ', '') || ?, updated_at = ?
-              WHERE id = ?
-            `).run(`[Đã hủy ở điều chỉnh v${nextVersion}]`, nowIso, oldId);
+          const refRow = await tx.get('SELECT COUNT(*) AS cnt FROM ledger_entries WHERE expense_id = ?', oldId);
+          if (Number(refRow?.cnt || 0) > 0) {
+            await tx.run(
+              `UPDATE session_expenses
+               SET amount = 0, note = COALESCE(note || ' ', '') || ?, updated_at = ?
+               WHERE id = ?`,
+              `[Đã hủy ở điều chỉnh v${nextVersion}]`,
+              nowIso,
+              oldId
+            );
           } else {
-            db.prepare('DELETE FROM session_drink_items WHERE expense_id = ? AND session_id = ?').run(oldId, sessionId);
-            db.prepare('DELETE FROM session_expenses WHERE id = ? AND session_id = ?').run(oldId, sessionId);
+            await tx.run('DELETE FROM session_drink_items WHERE expense_id = ? AND session_id = ?', oldId, sessionId);
+            await tx.run('DELETE FROM session_expenses WHERE id = ? AND session_id = ?', oldId, sessionId);
           }
         }
       }
 
       if (Array.isArray(updates.drinkItems)) {
-        db.prepare('DELETE FROM session_drink_items WHERE session_id = ?').run(sessionId);
-        const insDrink = db.prepare(`
-          INSERT INTO session_drink_items
-            (session_id, expense_id, member_id, drink_name, quantity, unit_price, amount, note, recorded_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
+        await tx.run('DELETE FROM session_drink_items WHERE session_id = ?', sessionId);
         for (const d of updates.drinkItems) {
           const mappedExpId = d.expense_id ? (expIdMap.get(Number(d.expense_id)) || firstDrinkExpId) : firstDrinkExpId;
           const qty = Math.max(1, Math.round(Number(d.quantity || 1)));
           const unitPrice = Math.max(0, Math.round(Number(d.unit_price || 0)));
-          insDrink.run(
+          await tx.run(
+            `INSERT INTO session_drink_items
+              (session_id, expense_id, member_id, drink_name, quantity, unit_price, amount, note, recorded_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             sessionId,
             mappedExpId || null,
             d.member_id,
@@ -723,8 +743,7 @@ export function adjustSettledSessionAtomic(db, {
       }
     }
 
-    // Recompute settlement
-    const afterData = loadSessionFullData(db, sessionId);
+    const afterData = await loadSessionFullData(tx, sessionId);
     if (!afterData.preview.canSettle || afterData.preview.errors.length > 0) {
       const err = new Error(afterData.preview.errors[0] || 'Dữ liệu điều chỉnh không hợp lệ.');
       err.status = 400;
@@ -732,10 +751,9 @@ export function adjustSettledSessionAtomic(db, {
       throw err;
     }
 
-    const sRes = db.prepare(`
-      INSERT INTO session_settlements (session_id, version, is_adjustment, reason, summary_json, created_by, created_at)
-      VALUES (?, ?, 1, ?, ?, ?, ?)
-    `).run(
+    const sRes = await tx.run(
+      `INSERT INTO session_settlements (session_id, version, is_adjustment, reason, summary_json, created_by, created_at)
+       VALUES (?, ?, 1, ?, ?, ?, ?)`,
       sessionId,
       nextVersion,
       reason.trim(),
@@ -748,15 +766,7 @@ export function adjustSettledSessionAtomic(db, {
       actor,
       nowIso
     );
-    const settlementId = Number(sRes.lastInsertRowid);
-
-    const insertLine = db.prepare(`
-      INSERT INTO session_settlement_lines (
-        settlement_id, session_id, member_id,
-        court_share, shuttle_share, food_share, drink_share, other_share,
-        total_charge, advance_amount, net_delta, breakdown_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const settlementId = sRes.lastInsertRowid;
 
     const allMemberIds = new Set([
       ...prevChargeByMember.keys(),
@@ -766,7 +776,12 @@ export function adjustSettledSessionAtomic(db, {
     const newLineMap = new Map(afterData.preview.lines.map((l) => [l.memberId, l]));
 
     for (const line of afterData.preview.lines) {
-      insertLine.run(
+      await tx.run(
+        `INSERT INTO session_settlement_lines (
+          settlement_id, session_id, member_id,
+          court_share, shuttle_share, food_share, drink_share, other_share,
+          total_charge, advance_amount, net_delta, breakdown_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         settlementId,
         sessionId,
         line.memberId,
@@ -782,10 +797,9 @@ export function adjustSettledSessionAtomic(db, {
       );
     }
 
-    // Append ADJUSTMENT ledger entries strictly for deltas
     const deltaFundCash = -(afterData.preview.totals.totalPaidByFund - prevFundPaid);
     if (deltaFundCash !== 0) {
-      insertLedgerEntry(db, {
+      await insertLedgerEntry(tx, {
         entryType: 'ADJUSTMENT',
         memberId: null,
         sessionId,
@@ -807,12 +821,12 @@ export function adjustSettledSessionAtomic(db, {
       const newCharge = newLine ? newLine.totalCharge : 0;
       const newAdv = newLine ? newLine.advanceAmount : 0;
 
-      const deltaAdv = newAdv - prevAdv;       // + means member advanced more
-      const deltaCharge = newCharge - prevCharge; // + means member owes more (balance -)
+      const deltaAdv = newAdv - prevAdv;
+      const deltaCharge = newCharge - prevCharge;
       const memberDelta = deltaAdv - deltaCharge;
 
       if (memberDelta !== 0) {
-        insertLedgerEntry(db, {
+        await insertLedgerEntry(tx, {
           entryType: 'ADJUSTMENT',
           memberId,
           sessionId,
@@ -828,11 +842,14 @@ export function adjustSettledSessionAtomic(db, {
       }
     }
 
-    db.prepare(`
-      UPDATE sessions SET settlement_version = ?, updated_at = ? WHERE id = ?
-    `).run(nextVersion, nowIso, sessionId);
+    await tx.run(
+      'UPDATE sessions SET settlement_version = ?, updated_at = ? WHERE id = ?',
+      nextVersion,
+      nowIso,
+      sessionId
+    );
 
-    writeAuditLog(db, {
+    await writeAuditLog(tx, {
       action: 'SESSION_ADJUST',
       entityType: 'session',
       entityId: sessionId,
@@ -843,6 +860,6 @@ export function adjustSettledSessionAtomic(db, {
       ip,
     });
 
-    return loadSessionFullData(db, sessionId);
+    return loadSessionFullData(tx, sessionId);
   });
 }

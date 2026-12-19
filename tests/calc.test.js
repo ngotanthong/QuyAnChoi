@@ -16,10 +16,10 @@ import {
   settleSessionAtomic,
 } from '../server/ledger.js';
 
-function makeTempDb() {
+async function makeTempDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qcl-test-'));
   const dbPath = path.join(dir, 'test.sqlite');
-  const db = createDatabase(dbPath);
+  const db = await createDatabase(dbPath);
   return {
     db,
     cleanup: () => {
@@ -45,10 +45,6 @@ test('Nam x2 applies ONLY to shuttle cost, court splits equally, guests charged 
     { id: 1, name: 'An', gender: 'MALE' },
     { id: 2, name: 'Binh', gender: 'FEMALE' },
   ];
-  // An brings 1 female guest; Binh brings 0 guests -> Total players = 3 (1M, 2F)
-  // Court 300k -> An (2 people) = 200k, Binh (1 person) = 100k
-  // Shuttle 160k with Nam x2 -> Weights: An = 2(M) + 1(F guest) = 3, Binh = 1(F) -> Total weight = 4
-  // Shuttle shares -> An = 120k, Binh = 40k
   const preview = calculateSessionSettlement({
     session: { id: 1, shuttle_male_x2: 1 },
     members,
@@ -102,7 +98,7 @@ test('Food list is independent from court list and drink items enforce exact sna
   const members = [
     { id: 1, name: 'An', gender: 'MALE' },
     { id: 2, name: 'Binh', gender: 'FEMALE' },
-    { id: 3, name: 'Chi', gender: 'FEMALE' }, // Only eats, does not play!
+    { id: 3, name: 'Chi', gender: 'FEMALE' },
   ];
   const preview = calculateSessionSettlement({
     session: { id: 1, shuttle_male_x2: 0 },
@@ -110,7 +106,7 @@ test('Food list is independent from court list and drink items enforce exact sna
     courtAttendance: [{ member_id: 1, present: 1, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 }],
     foodAttendance: [
       { member_id: 2, present: 1, guest_count: 0 },
-      { member_id: 3, present: 1, guest_count: 1 }, // Chi + 1 guest = 2 food shares
+      { member_id: 3, present: 1, guest_count: 1 },
     ],
     expenses: [
       { id: 1, category: 'COURT', title: 'Sân', amount: 200000, payer_type: 'FUND', payer_member_id: null, allocation_rule: 'EQUAL_PLAYERS' },
@@ -131,15 +127,13 @@ test('Food list is independent from court list and drink items enforce exact sna
   assert.equal(preview.lines.find((l) => l.memberId === 3).foodShare, 200000);
 });
 
-test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, immutability triggers & accounting invariant', () => {
-  const { db, cleanup } = makeTempDb();
+test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, immutability triggers & accounting invariant', async () => {
+  const { db, cleanup } = await makeTempDb();
   try {
-    // Seed members
-    const anId = Number(db.prepare(`INSERT INTO members (name, gender) VALUES ('An', 'MALE')`).run().lastInsertRowid);
-    const binhId = Number(db.prepare(`INSERT INTO members (name, gender) VALUES ('Binh', 'FEMALE')`).run().lastInsertRowid);
+    const anId = (await db.run(`INSERT INTO members (name, gender) VALUES ('An', 'MALE')`)).lastInsertRowid;
+    const binhId = (await db.run(`INSERT INTO members (name, gender) VALUES ('Binh', 'FEMALE')`)).lastInsertRowid;
 
-    // 1. An contributes 500k to fund cash
-    const c1 = insertLedgerEntry(db, {
+    const c1 = await insertLedgerEntry(db, {
       entryType: 'FUND_CONTRIBUTION',
       memberId: anId,
       amount: 500000,
@@ -152,8 +146,7 @@ test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, imm
     });
     assert.equal(c1.duplicate, false);
 
-    // Duplicate idempotency key does NOT create duplicate entry
-    const c1Dup = insertLedgerEntry(db, {
+    const c1Dup = await insertLedgerEntry(db, {
       entryType: 'FUND_CONTRIBUTION',
       memberId: anId,
       amount: 500000,
@@ -165,41 +158,36 @@ test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, imm
       createdBy: 'admin',
     });
     assert.equal(c1Dup.duplicate, true);
-    assert.equal(getFundSummary(db).fundCashBalance, 500000);
+    assert.equal((await getFundSummary(db)).fundCashBalance, 500000);
 
-    // 2. Create DRAFT session where Binh advances 300k for court & shuttle
-    const sId = Number(db.prepare(`
+    const sId = (await db.run(`
       INSERT INTO sessions (code, title, play_date, shuttle_male_x2)
-      VALUES ('BD-TEST-01', 'Buổi test', '2026-12-19', 1)
-    `).run().lastInsertRowid);
-    db.prepare(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`).run(sId, anId);
-    db.prepare(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`).run(sId, binhId);
-    db.prepare(`
-      INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
-      VALUES (?, 'COURT', 'Tiền sân', 200000, 'MEMBER', ?, 'EQUAL_PLAYERS')
-    `).run(sId, binhId);
-    db.prepare(`
-      INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
-      VALUES (?, 'SHUTTLE', 'Tiền cầu', 90000, 'FUND', NULL, 'SHUTTLE_RULE')
-    `).run(sId);
+      VALUES ('B01', 'Buổi test', '2026-12-19', 1)
+    `)).lastInsertRowid;
+    await db.run(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`, sId, anId);
+    await db.run(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`, sId, binhId);
+    await db.run(
+      `INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
+       VALUES (?, 'COURT', 'Tiền sân', 200000, 'MEMBER', ?, 'EQUAL_PLAYERS')`,
+      sId,
+      binhId
+    );
+    await db.run(
+      `INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
+       VALUES (?, 'SHUTTLE', 'Tiền cầu', 90000, 'FUND', NULL, 'SHUTTLE_RULE')`,
+      sId
+    );
 
-    // 3. Settle atomically
-    settleSessionAtomic(db, { sessionId: sId, actor: 'admin' });
+    await settleSessionAtomic(db, { sessionId: sId, actor: 'admin' });
 
-    // Fund cash: 500k (An contrib) - 90k (fund paid shuttle) = 410k
-    // Binh's 200k advance did NOT reduce fund cash!
-    assert.equal(getFundSummary(db).fundCashBalance, 410000);
-    // An charge: 100k court + 60k shuttle (2/3 of 90k) = 160k -> balance = 500k - 160k = +340k
-    assert.equal(getMemberBalance(db, anId), 340000);
-    // Binh: +200k advance - (100k court + 30k shuttle) = +70k (fund owes Binh 70k, NOT auto-refunded!)
-    assert.equal(getMemberBalance(db, binhId), 70000);
+    assert.equal((await getFundSummary(db)).fundCashBalance, 410000);
+    assert.equal(await getMemberBalance(db, anId), 340000);
+    assert.equal(await getMemberBalance(db, binhId), 70000);
 
-    // Re-settling must throw 409
-    assert.throws(() => settleSessionAtomic(db, { sessionId: sId, actor: 'admin' }), /đã được chốt/);
+    await assert.rejects(() => settleSessionAtomic(db, { sessionId: sId, actor: 'admin' }), /đã được chốt/);
 
-    // 4. Adjust settled session: change shuttle from 90k -> 120k (delta +30k fund paid, An -20k, Binh -10k)
-    const expRows = db.prepare('SELECT * FROM session_expenses WHERE session_id = ?').all(sId);
-    adjustSettledSessionAtomic(db, {
+    const expRows = await db.all('SELECT * FROM session_expenses WHERE session_id = ?', sId);
+    await adjustSettledSessionAtomic(db, {
       sessionId: sId,
       reason: 'Nhập nhầm tiền cầu',
       updates: {
@@ -216,12 +204,11 @@ test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, imm
       actor: 'admin',
     });
 
-    assert.equal(getFundSummary(db).fundCashBalance, 380000); // 410k - 30k
-    assert.equal(getMemberBalance(db, anId), 320000); // 340k - 20k
-    assert.equal(getMemberBalance(db, binhId), 60000); // 70k - 10k
+    assert.equal((await getFundSummary(db)).fundCashBalance, 380000);
+    assert.equal(await getMemberBalance(db, anId), 320000);
+    assert.equal(await getMemberBalance(db, binhId), 60000);
 
-    // 5. Explicit refund to Binh of 60k
-    insertLedgerEntry(db, {
+    await insertLedgerEntry(db, {
       entryType: 'MEMBER_REFUND',
       memberId: binhId,
       amount: 60000,
@@ -231,16 +218,14 @@ test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, imm
       description: 'Hoàn tiền cho Bình',
       createdBy: 'admin',
     });
-    assert.equal(getFundSummary(db).fundCashBalance, 320000);
-    assert.equal(getMemberBalance(db, binhId), 0);
+    assert.equal((await getFundSummary(db)).fundCashBalance, 320000);
+    assert.equal(await getMemberBalance(db, binhId), 0);
 
-    // 6. Immutability triggers block UPDATE/DELETE on ledger_entries and audit_logs
-    assert.throws(() => db.prepare('DELETE FROM ledger_entries').run(), /immutable/);
-    assert.throws(() => db.prepare('UPDATE ledger_entries SET amount = 0').run(), /immutable/);
-    assert.throws(() => db.prepare('DELETE FROM audit_logs').run(), /immutable/);
+    await assert.rejects(() => db.run('DELETE FROM ledger_entries'), /immutable/);
+    await assert.rejects(() => db.run('UPDATE ledger_entries SET amount = 0'), /immutable/);
+    await assert.rejects(() => db.run('DELETE FROM audit_logs'), /immutable/);
 
-    // 7. Full accounting & SQLite integrity check passes!
-    const report = runIntegrityCheck(db);
+    const report = await runIntegrityCheck(db);
     assert.equal(report.sqliteOk, true);
     assert.equal(report.foreignKeysOk, true);
     assert.equal(report.accountingOk, true);
@@ -249,57 +234,56 @@ test('Full SQLite ledger lifecycle: advance vs cash, settle, adjust, refund, imm
   }
 });
 
-test('Short codes and deleteSessionAtomic rules (allow before payment, block after payment)', () => {
-  const { db, cleanup } = makeTempDb();
+test('Short codes and deleteSessionAtomic rules (allow before payment, block after payment)', async () => {
+  const { db, cleanup } = await makeTempDb();
   try {
-    const anId = Number(db.prepare(`INSERT INTO members (name, gender) VALUES ('An', 'MALE')`).run().lastInsertRowid);
-    const code = generateSessionCode(db);
+    const anId = (await db.run(`INSERT INTO members (name, gender) VALUES ('An', 'MALE')`)).lastInsertRowid;
+    const code = await generateSessionCode(db);
     assert.equal(code, 'B01');
 
-    // Create & settle session
-    const sId = Number(db.prepare(`
-      INSERT INTO sessions (code, title, play_date, shuttle_male_x2)
-      VALUES (?, 'Buổi xóa được', '2026-12-20', 0)
-    `).run(code).lastInsertRowid);
-    db.prepare(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`).run(sId, anId);
-    db.prepare(`
-      INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
-      VALUES (?, 'COURT', 'Tiền sân', 100000, 'FUND', NULL, 'EQUAL_PLAYERS')
-    `).run(sId);
+    const sId = (await db.run(
+      `INSERT INTO sessions (code, title, play_date, shuttle_male_x2)
+       VALUES (?, 'Buổi xóa được', '2026-12-20', 0)`,
+      code
+    )).lastInsertRowid;
+    await db.run(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`, sId, anId);
+    await db.run(
+      `INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
+       VALUES (?, 'COURT', 'Tiền sân', 100000, 'FUND', NULL, 'EQUAL_PLAYERS')`,
+      sId
+    );
 
-    settleSessionAtomic(db, { sessionId: sId, actor: 'admin' });
-    assert.equal(getFundSummary(db).fundCashBalance, -100000);
-    assert.equal(getMemberBalance(db, anId), -100000);
+    await settleSessionAtomic(db, { sessionId: sId, actor: 'admin' });
+    assert.equal((await getFundSummary(db)).fundCashBalance, -100000);
+    assert.equal(await getMemberBalance(db, anId), -100000);
 
-    // Ledger code is short
-    const firstEntry = db.prepare('SELECT code FROM ledger_entries ORDER BY id ASC LIMIT 1').get();
+    const firstEntry = await db.get('SELECT code FROM ledger_entries ORDER BY id ASC LIMIT 1');
     assert.equal(firstEntry.code, 'GD001');
 
-    // No payment received yet -> deletable!
-    const sRow = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sId);
-    assert.equal(checkSessionDeletable(db, sRow).canDelete, true);
+    const sRow = await db.get('SELECT * FROM sessions WHERE id = ?', sId);
+    assert.equal((await checkSessionDeletable(db, sRow)).canDelete, true);
 
-    const delRes = deleteSessionAtomic(db, { sessionId: sId, actor: 'admin', reason: 'Tạo nhầm' });
+    const delRes = await deleteSessionAtomic(db, { sessionId: sId, actor: 'admin', reason: 'Tạo nhầm' });
     assert.equal(delRes.mode, 'SOFT_DELETED');
     assert.equal(delRes.reversedCount, 2);
-    assert.equal(getFundSummary(db).fundCashBalance, 0);
-    assert.equal(getMemberBalance(db, anId), 0);
-    assert.equal(getFundSummary(db).counts.total_sessions, 0);
-    assert.equal(runIntegrityCheck(db).accountingOk, true);
+    assert.equal((await getFundSummary(db)).fundCashBalance, 0);
+    assert.equal(await getMemberBalance(db, anId), 0);
+    assert.equal((await getFundSummary(db)).counts.total_sessions, 0);
+    assert.equal((await runIntegrityCheck(db)).accountingOk, true);
 
-    // Now test blocking deletion when a payment happens AFTER settling
-    const sId2 = Number(db.prepare(`
+    const sId2 = (await db.run(`
       INSERT INTO sessions (code, title, play_date, shuttle_male_x2)
       VALUES ('B02', 'Buổi đã thu tiền', '2026-12-21', 0)
-    `).run().lastInsertRowid);
-    db.prepare(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`).run(sId2, anId);
-    db.prepare(`
-      INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
-      VALUES (?, 'COURT', 'Tiền sân', 100000, 'FUND', NULL, 'EQUAL_PLAYERS')
-    `).run(sId2);
-    settleSessionAtomic(db, { sessionId: sId2, actor: 'admin' });
+    `)).lastInsertRowid;
+    await db.run(`INSERT INTO session_court_attendance (session_id, member_id, present) VALUES (?, ?, 1)`, sId2, anId);
+    await db.run(
+      `INSERT INTO session_expenses (session_id, category, title, amount, payer_type, payer_member_id, allocation_rule)
+       VALUES (?, 'COURT', 'Tiền sân', 100000, 'FUND', NULL, 'EQUAL_PLAYERS')`,
+      sId2
+    );
+    await settleSessionAtomic(db, { sessionId: sId2, actor: 'admin' });
 
-    insertLedgerEntry(db, {
+    await insertLedgerEntry(db, {
       entryType: 'FUND_CONTRIBUTION',
       memberId: anId,
       amount: 100000,
@@ -310,7 +294,7 @@ test('Short codes and deleteSessionAtomic rules (allow before payment, block aft
       createdBy: 'admin',
     });
 
-    assert.throws(() => deleteSessionAtomic(db, { sessionId: sId2, actor: 'admin' }), /không thể xóa/);
+    await assert.rejects(() => deleteSessionAtomic(db, { sessionId: sId2, actor: 'admin' }), /không thể xóa/);
   } finally {
     cleanup();
   }

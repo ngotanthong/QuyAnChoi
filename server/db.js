@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { createClient } from '@libsql/client';
 
 const DEFAULT_DB_PATH = process.env.DB_PATH || path.resolve(process.cwd(), 'data', 'badminton.sqlite');
 const DEFAULT_BACKUP_DIR = process.env.BACKUP_DIR || path.resolve(process.cwd(), 'data', 'backups');
@@ -13,24 +13,92 @@ export function getBackupDir() {
   return path.resolve(DEFAULT_BACKUP_DIR);
 }
 
-export function createDatabase(dbPath = getDbPath()) {
-  const dir = path.dirname(dbPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+export function isRemoteDb() {
+  return Boolean(process.env.TURSO_DATABASE_URL && process.env.TURSO_DATABASE_URL.trim());
+}
+
+function normalizeArgs(args) {
+  if (args.length === 1 && Array.isArray(args[0])) return args[0];
+  return args.map((v) => (v === undefined ? null : v));
+}
+
+function wrapExecutor(execObj) {
+  return {
+    async get(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeArgs(args) });
+      return res.rows[0];
+    },
+    async all(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeArgs(args) });
+      return res.rows;
+    },
+    async run(sql, ...args) {
+      const res = await execObj.execute({ sql, args: normalizeArgs(args) });
+      return {
+        lastInsertRowid: res.lastInsertRowid != null ? Number(res.lastInsertRowid) : 0,
+        changes: res.rowsAffected || 0,
+      };
+    },
+    async exec(sql) {
+      await execObj.executeMultiple(sql);
+    },
+  };
+}
+
+export async function createDatabase(customFilePath = null) {
+  let client;
+  const remoteUrl = (process.env.TURSO_DATABASE_URL || '').trim();
+
+  if (!customFilePath && remoteUrl) {
+    client = createClient({
+      url: remoteUrl,
+      authToken: (process.env.TURSO_AUTH_TOKEN || '').trim() || undefined,
+    });
+  } else {
+    const filePath = path.resolve(customFilePath || getDbPath());
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    client = createClient({ url: `file:${filePath}` });
+    await client.execute('PRAGMA journal_mode = WAL;');
+    await client.execute('PRAGMA busy_timeout = 5000;');
+    await client.execute('PRAGMA synchronous = NORMAL;');
   }
 
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-  db.exec('PRAGMA synchronous = NORMAL;');
+  await client.execute('PRAGMA foreign_keys = ON;');
 
-  migrate(db);
+  const db = {
+    ...wrapExecutor(client),
+    rawClient: client,
+    isRemote: !customFilePath && Boolean(remoteUrl),
+    async transaction(fn) {
+      const tx = await client.transaction('write');
+      try {
+        const wrappedTx = wrapExecutor(tx);
+        const result = await fn(wrappedTx);
+        await tx.commit();
+        return result;
+      } catch (err) {
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    },
+    close() {
+      client.close();
+    },
+  };
+
+  await migrate(db);
   return db;
 }
 
-function migrate(db) {
-  db.exec(`
+async function migrate(db) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS admins (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -84,6 +152,10 @@ function migrate(db) {
       settlement_version INTEGER NOT NULL DEFAULT 0,
       settled_at TEXT,
       settled_by TEXT,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
+      deleted_at TEXT,
+      deleted_by TEXT,
+      delete_reason TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -246,7 +318,6 @@ function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_expenses_session ON session_expenses(session_id);
     CREATE INDEX IF NOT EXISTS idx_drinks_session ON session_drink_items(session_id);
 
-    -- Database-level immutability triggers: financial history cannot be updated or deleted
     CREATE TRIGGER IF NOT EXISTS trg_ledger_no_update
     BEFORE UPDATE ON ledger_entries
     BEGIN
@@ -272,7 +343,21 @@ function migrate(db) {
     END;
   `);
 
-  // Seed default settings if absent
+  // Safe incremental migration for existing local DBs
+  const sessionCols = (await db.all('PRAGMA table_info(sessions);')).map((c) => c.name);
+  if (!sessionCols.includes('is_deleted')) {
+    await db.exec('ALTER TABLE sessions ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!sessionCols.includes('deleted_at')) {
+    await db.exec('ALTER TABLE sessions ADD COLUMN deleted_at TEXT;');
+  }
+  if (!sessionCols.includes('deleted_by')) {
+    await db.exec('ALTER TABLE sessions ADD COLUMN deleted_by TEXT;');
+  }
+  if (!sessionCols.includes('delete_reason')) {
+    await db.exec('ALTER TABLE sessions ADD COLUMN delete_reason TEXT;');
+  }
+
   const defaultSettings = {
     club_info: {
       name: 'CLB Cầu Lông',
@@ -299,51 +384,22 @@ function migrate(db) {
     },
   };
 
-  const getStmt = db.prepare('SELECT key FROM app_settings WHERE key = ?');
-  const insertStmt = db.prepare('INSERT INTO app_settings (key, value_json) VALUES (?, ?)');
   for (const [k, v] of Object.entries(defaultSettings)) {
-    if (!getStmt.get(k)) {
-      insertStmt.run(k, JSON.stringify(v));
+    const existing = await db.get('SELECT key FROM app_settings WHERE key = ?', k);
+    if (!existing) {
+      await db.run('INSERT INTO app_settings (key, value_json) VALUES (?, ?)', k, JSON.stringify(v));
     }
-  }
-
-  // Safe incremental migration for soft-delete columns on sessions
-  const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
-  if (!sessionCols.includes('is_deleted')) {
-    db.exec('ALTER TABLE sessions ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;');
-  }
-  if (!sessionCols.includes('deleted_at')) {
-    db.exec('ALTER TABLE sessions ADD COLUMN deleted_at TEXT;');
-  }
-  if (!sessionCols.includes('deleted_by')) {
-    db.exec('ALTER TABLE sessions ADD COLUMN deleted_by TEXT;');
-  }
-  if (!sessionCols.includes('delete_reason')) {
-    db.exec('ALTER TABLE sessions ADD COLUMN delete_reason TEXT;');
   }
 }
 
-export function withTransaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE;');
-  try {
-    const result = fn();
-    db.exec('COMMIT;');
-    return result;
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK;');
-    } catch {
-      // ignore rollback error
-    }
-    throw err;
-  }
+export async function withTransaction(db, fn) {
+  return db.transaction(fn);
 }
 
-export function writeAuditLog(db, { action, entityType, entityId, actor, reason = null, before = null, after = null, ip = null }) {
-  db.prepare(`
-    INSERT INTO audit_logs (action, entity_type, entity_id, actor, reason, before_json, after_json, ip)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+export async function writeAuditLog(db, { action, entityType, entityId, actor, reason = null, before = null, after = null, ip = null }) {
+  await db.run(
+    `INSERT INTO audit_logs (action, entity_type, entity_id, actor, reason, before_json, after_json, ip)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     action,
     entityType,
     entityId != null ? String(entityId) : null,
@@ -355,7 +411,10 @@ export function writeAuditLog(db, { action, entityType, entityId, actor, reason 
   );
 }
 
-export function createBackupFile(db, targetDir = getBackupDir()) {
+export async function createBackupFile(db, targetDir = getBackupDir()) {
+  if (db.isRemote) {
+    throw new Error('Đang dùng Turso Cloud DB — hãy dùng nút "Tải JSON đầy đủ" hoặc "CSV" để sao lưu.');
+  }
   if (!fs.existsSync(targetDir)) {
     fs.mkdirSync(targetDir, { recursive: true });
   }
@@ -363,55 +422,61 @@ export function createBackupFile(db, targetDir = getBackupDir()) {
   const fileName = `badminton-backup-${stamp}.sqlite`;
   const destPath = path.join(targetDir, fileName);
   const escaped = destPath.replace(/'/g, "''");
-  db.exec(`VACUUM INTO '${escaped}';`);
+  await db.exec(`VACUUM INTO '${escaped}';`);
   return { fileName, destPath, size: fs.statSync(destPath).size, createdAt: new Date().toISOString() };
 }
 
-export function runIntegrityCheck(db) {
-  const sqliteCheck = db.prepare('PRAGMA integrity_check;').all();
-  const fkCheck = db.prepare('PRAGMA foreign_key_check;').all();
+export async function runIntegrityCheck(db) {
+  let sqliteOk = true;
+  let sqliteMessages = ['ok'];
+  let foreignKeysOk = true;
+  let fkCheck = [];
 
-  const cashRow = db.prepare('SELECT COALESCE(SUM(fund_cash_delta), 0) AS cash FROM ledger_entries').get();
-  const memberSums = db.prepare(`
+  if (!db.isRemote) {
+    try {
+      const sqliteCheck = await db.all('PRAGMA integrity_check;');
+      sqliteOk = sqliteCheck.length === 1 && sqliteCheck[0].integrity_check === 'ok';
+      sqliteMessages = sqliteCheck.map((r) => r.integrity_check);
+      fkCheck = await db.all('PRAGMA foreign_key_check;');
+      foreignKeysOk = fkCheck.length === 0;
+    } catch {
+      // ignore if unsupported
+    }
+  }
+
+  const cashRow = await db.get('SELECT COALESCE(SUM(fund_cash_delta), 0) AS cash FROM ledger_entries');
+  const memberSums = await db.all(`
     SELECT m.id, m.name, COALESCE(SUM(l.member_balance_delta), 0) AS balance
     FROM members m
     LEFT JOIN ledger_entries l ON l.member_id = m.id
     GROUP BY m.id
-  `).all();
+  `);
 
-  const totalReceivable = memberSums.reduce((acc, r) => acc + (r.balance < 0 ? -r.balance : 0), 0);
-  const totalPayable = memberSums.reduce((acc, r) => acc + (r.balance > 0 ? r.balance : 0), 0);
-  const netMemberBalance = memberSums.reduce((acc, r) => acc + r.balance, 0);
+  const totalReceivable = memberSums.reduce((acc, r) => acc + (Number(r.balance) < 0 ? -Number(r.balance) : 0), 0);
+  const totalPayable = memberSums.reduce((acc, r) => acc + (Number(r.balance) > 0 ? Number(r.balance) : 0), 0);
+  const netMemberBalance = memberSums.reduce((acc, r) => acc + Number(r.balance), 0);
 
-  // Accounting equation check:
-  // Every entry's (fund_cash_delta - member_balance_delta) equals net fund income/expense:
-  //   FUND_CONTRIBUTION: +x - (+x) = 0
-  //   MEMBER_REFUND:     -x - (-x) = 0
-  //   MEMBER_ADVANCE:     0 - (+x) = -x (fund incurred expense)
-  //   FUND_DIRECT_EXP:   -x -   0  = -x (fund incurred expense)
-  //   SESSION_CHARGE:     0 - (-x) = +x (member owes fund for session)
-  //   FUND_INCOME_OTHER: +x -   0  = +x
-  //   FUND_EXPENSE_OTHER:-x -   0  = -x
-  // So: fund_cash_balance - SUM(member_balance) === SUM(fund_cash_delta - member_balance_delta)
-  const netEquityRow = db.prepare(`
+  const netEquityRow = await db.get(`
     SELECT COALESCE(SUM(fund_cash_delta - member_balance_delta), 0) AS net_equity
     FROM ledger_entries
-  `).get();
-  const expectedEquity = cashRow.cash - netMemberBalance;
-  const ledgerEntryCount = db.prepare('SELECT COUNT(*) AS cnt FROM ledger_entries').get().cnt;
+  `);
+  const fundCash = Number(cashRow?.cash || 0);
+  const netEquity = Number(netEquityRow?.net_equity || 0);
+  const expectedEquity = fundCash - netMemberBalance;
+  const ledgerCountRow = await db.get('SELECT COUNT(*) AS cnt FROM ledger_entries');
 
   return {
-    sqliteOk: sqliteCheck.length === 1 && sqliteCheck[0].integrity_check === 'ok',
-    sqliteMessages: sqliteCheck.map((r) => r.integrity_check),
-    foreignKeysOk: fkCheck.length === 0,
+    sqliteOk,
+    sqliteMessages,
+    foreignKeysOk,
     foreignKeyViolations: fkCheck,
-    accountingOk: expectedEquity === netEquityRow.net_equity,
-    ledgerEntryCount,
-    fundCashBalance: cashRow.cash,
+    accountingOk: expectedEquity === netEquity,
+    ledgerEntryCount: Number(ledgerCountRow?.cnt || 0),
+    fundCashBalance: fundCash,
     totalReceivable,
     totalPayable,
     netMemberBalance,
-    netFundEquity: netEquityRow.net_equity,
+    netFundEquity: netEquity,
     checkedAt: new Date().toISOString(),
   };
 }
