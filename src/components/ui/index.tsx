@@ -86,7 +86,7 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       {label && <label className="block text-sm font-medium text-foreground">{label}</label>}
       {children}
       {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -99,7 +99,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
   ({ className = '', ...props }, ref) => (
     <input
       ref={ref}
-      className={`h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
+      className={`h-11 w-full max-w-full min-w-0 box-border rounded-lg border border-input bg-card px-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
       {...props}
     />
   )
@@ -199,7 +199,7 @@ export function Modal({
       aria-modal="true"
     >
       <div
-        className={`flex w-full ${maxWidth} flex-col border-border bg-card shadow-xl ${
+        className={`flex w-full ${maxWidth} flex-col overflow-hidden border-border bg-card shadow-xl ${
           fullScreenOnMobile
             ? 'h-[100dvh] rounded-none border-0 sm:h-auto sm:max-h-[90dvh] sm:rounded-2xl sm:border'
             : 'max-h-[90dvh] rounded-t-2xl border sm:rounded-2xl'
@@ -207,8 +207,8 @@ export function Modal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5 pt-safe">
-          <div className="min-w-0">
-            <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-base font-semibold text-foreground">{title}</h3>
             {subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
           </div>
           <button
@@ -219,7 +219,7 @@ export function Modal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-safe sm:px-5">{children}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-safe sm:px-5">{children}</div>
         {footer && (
           <div className="shrink-0 border-t border-border bg-muted/40 px-4 py-3 pb-safe sm:rounded-b-2xl sm:px-5">
             {footer}

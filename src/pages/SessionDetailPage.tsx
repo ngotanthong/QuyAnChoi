@@ -66,6 +66,7 @@ export function SessionDetailPage({
   const [loading, setLoading] = useState(!cachedSession);
   const [tab, setTab] = useState<TabId>('court');
   const [expandedGuestIds, setExpandedGuestIds] = useState<Record<number, boolean>>({});
+  const [expandedFoodGuestIds, setExpandedFoodGuestIds] = useState<Record<number, boolean>>({});
 
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [editingExpense, setEditingExpense] = useState<SessionExpense | null>(null);
@@ -277,23 +278,48 @@ export function SessionDetailPage({
   const deleteExpense = async (exp: SessionExpense) => {
     if (!canEdit) return;
     if (!window.confirm(`Xóa khoản chi "${exp.title}" (${formatVND(exp.amount)})?`)) return;
+    applyOptimistic((prev) => ({
+      ...prev,
+      expenses: prev.expenses.filter((e) => e.id !== exp.id),
+      drinkItems: prev.drinkItems.filter((d) => d.expense_id !== exp.id),
+    }));
+    toast('Đang xóa khoản chi...', 'info');
     try {
       const next = await api.delete<SessionDetailData>(`/api/admin/sessions/${session.id}/expenses/${exp.id}`);
       setData(next);
+      setCached(cacheKey, next);
+      invalidateCache('sessions:');
       toast('Đã xóa khoản chi', 'success');
     } catch (e: any) {
       toast(e.message, 'error');
+      load();
     }
   };
 
   const deleteDrink = async (drinkId: number) => {
     if (!canEdit) return;
+    const item = drinkItems.find((d) => d.id === drinkId);
+    applyOptimistic((prev) => {
+      const nextDrinks = prev.drinkItems.filter((d) => d.id !== drinkId);
+      const nextExpenses = prev.expenses.map((e) => {
+        if (item && e.id === item.expense_id && e.category === 'DRINK') {
+          const sum = nextDrinks.filter((d) => d.expense_id === e.id).reduce((s, d) => s + d.amount, 0);
+          return { ...e, amount: sum };
+        }
+        return e;
+      });
+      return { ...prev, drinkItems: nextDrinks, expenses: nextExpenses };
+    });
+    toast('Đang xóa nước uống...', 'info');
     try {
       const next = await api.delete<SessionDetailData>(`/api/admin/sessions/${session.id}/drinks/${drinkId}`);
       setData(next);
+      setCached(cacheKey, next);
+      invalidateCache('sessions:');
       toast('Đã xóa mục nước uống', 'success');
     } catch (e: any) {
       toast(e.message, 'error');
+      load();
     }
   };
 
@@ -713,58 +739,84 @@ export function SessionDetailPage({
           const present = Boolean(att?.present);
           const guestCount = att?.guest_count || 0;
           const played = Boolean(courtMap.get(m.id)?.present);
+          const isGuestOpen = Boolean(expandedFoodGuestIds[m.id]);
 
           return (
             <div
               key={m.id}
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 ${
+              className={`rounded-xl border p-3 transition-colors ${
                 present ? 'border-positive/35 bg-positive-soft/60' : 'border-border bg-card'
               }`}
             >
-              <button
-                type="button"
-                disabled={!canEdit}
-                onClick={() => updateFood(m.id, { present: !present })}
-                className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={present}
-                  readOnly
-                  className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
-                />
-                <Avatar name={m.name} color={m.avatar_color} size="sm" />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
-                  </p>
-                </div>
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => updateFood(m.id, { present: !present })}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={present}
+                    readOnly
+                    className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
+                  />
+                  <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
+                    </p>
+                  </div>
+                </button>
 
-              {present && (
-                <div className="flex items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1">
-                  <span className="px-1 text-xs text-muted-foreground">Khách</span>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => updateFood(m.id, { present: true, guest_count: Math.max(0, guestCount - 1) })}
-                      className="flex h-8 w-8 items-center justify-center rounded-md bg-secondary text-foreground cursor-pointer"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <span className="w-6 text-center font-mono text-sm font-semibold">{guestCount}</span>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => updateFood(m.id, { present: true, guest_count: guestCount + 1 })}
-                      className="flex h-8 w-8 items-center justify-center rounded-md bg-positive/15 text-positive cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  <Badge tone="positive" className="ml-1">{1 + guestCount}</Badge>
+                {present && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedFoodGuestIds((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
+                        }
+                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium cursor-pointer ${
+                          isGuestOpen || guestCount > 0
+                            ? 'border-positive/40 bg-positive/10 text-positive'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>{guestCount > 0 ? `+${guestCount}` : 'Khách'}</span>
+                      </button>
+                    )}
+                    <Badge tone="positive">{1 + guestCount}ng</Badge>
+                  </div>
+                )}
+              </div>
+
+              {present && isGuestOpen && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                  <span className="text-xs font-medium text-foreground">Khách ăn đi cùng</span>
+                  <div className="flex items-center gap-1">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateFood(m.id, { present: true, guest_count: Math.max(0, guestCount - 1) })}
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <span className="w-6 text-center font-mono text-sm font-semibold">{guestCount}</span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => updateFood(m.id, { present: true, guest_count: guestCount + 1 })}
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-positive/15 text-positive cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1275,8 +1327,28 @@ function ShareSummaryCard({
   onOpenFullModal?: () => void;
 }) {
   const { toast } = useToast();
-  const { session, expenses, preview, members } = data;
-  const memberBalanceMap = new Map(members.map((m) => [m.id, m.current_balance ?? 0]));
+  const { session, expenses, preview, members, settlements } = data;
+  const settled = session.status === 'SETTLED' && settlements.length > 0 ? settlements[0] : null;
+  const billLines = settled
+    ? settled.lines.map((l) => ({
+        memberId: l.member_id,
+        name: l.member_name,
+        headCount: l.breakdown?.courtHeadCount || 1,
+        totalCharge: l.total_charge,
+        netDelta: l.net_delta,
+      }))
+    : preview.lines.map((l) => ({
+        memberId: l.memberId,
+        name: l.name,
+        headCount: l.courtHeadCount || 1,
+        totalCharge: l.totalCharge,
+        netDelta: l.netDelta,
+      }));
+
+  const debtors = members
+    .filter((m) => (m.current_balance ?? 0) < 0)
+    .sort((a, b) => (a.current_balance ?? 0) - (b.current_balance ?? 0));
+
   const [exporting, setExporting] = useState(false);
 
   const copyImage = async () => {
@@ -1397,44 +1469,58 @@ function ShareSummaryCard({
             </div>
           </div>
 
-          {/* 2. Per-member summary */}
-          <div className="space-y-1">
+          {/* 2. Per-member session settlement (100% aligned with Chốt quyết toán) */}
+          <div className="space-y-1 border-b border-dashed border-neutral-300 pb-3">
             <div className="grid grid-cols-12 pb-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-              <span className="col-span-5">Thành viên</span>
-              <span className="col-span-3 text-right">Buổi này</span>
-              <span className="col-span-4 text-right">Nộp / Còn dư</span>
+              <span className="col-span-5">Chốt buổi này</span>
+              <span className="col-span-3 text-right">Phải chịu</span>
+              <span className="col-span-4 text-right">Chênh lệch</span>
             </div>
             <div className="divide-y divide-neutral-100">
-              {preview.lines.map((l) => {
-                const curBal = memberBalanceMap.get(l.memberId) ?? l.netDelta;
-                return (
-                  <div key={l.memberId} className="grid grid-cols-12 items-center py-1.5">
-                    <div className="col-span-5 min-w-0 pr-1 font-semibold text-neutral-900 truncate">
-                      {l.name}
-                      {l.courtHeadCount > 1 && (
-                        <span className="ml-1 text-[10px] font-normal text-neutral-500">({l.courtHeadCount})</span>
-                      )}
-                    </div>
-                    <div
-                      className={`col-span-3 text-right font-mono text-[11px] ${
-                        l.netDelta > 0 ? 'text-emerald-600' : l.netDelta < 0 ? 'text-red-600' : 'text-neutral-400'
-                      }`}
-                    >
-                      {formatVND(l.netDelta, { signed: true })}
-                    </div>
-                    <div className="col-span-4 text-right font-mono font-bold">
-                      {curBal < 0 ? (
-                        <span className="text-red-600">Nộp {formatVND(-curBal)}</span>
-                      ) : curBal > 0 ? (
-                        <span className="text-emerald-600">Dư +{formatVND(curBal)}</span>
-                      ) : (
-                        <span className="text-neutral-400">Đủ (0₫)</span>
-                      )}
-                    </div>
+              {billLines.map((l) => (
+                <div key={l.memberId} className="grid grid-cols-12 items-center py-1.5">
+                  <div className="col-span-5 min-w-0 pr-1 font-semibold text-neutral-900 truncate">
+                    {l.name}
+                    {l.headCount > 1 && (
+                      <span className="ml-1 text-[10px] font-normal text-neutral-500">({l.headCount})</span>
+                    )}
                   </div>
-                );
-              })}
+                  <div className="col-span-3 text-right font-mono text-[11px] text-neutral-600">
+                    {formatVND(l.totalCharge)}
+                  </div>
+                  <div className="col-span-4 text-right font-mono font-bold">
+                    {l.netDelta < 0 ? (
+                      <span className="text-red-600">-{formatVND(-l.netDelta)}</span>
+                    ) : l.netDelta > 0 ? (
+                      <span className="text-emerald-600">+{formatVND(l.netDelta)}</span>
+                    ) : (
+                      <span className="text-neutral-400">0₫</span>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
+          </div>
+
+          {/* 3. Unpaid Debtors List */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-red-600">
+              Còn nợ quỹ (chưa thanh toán đủ)
+            </p>
+            {debtors.length === 0 ? (
+              <p className="text-xs font-medium text-emerald-600">Không có ai còn nợ quỹ</p>
+            ) : (
+              <div className="divide-y divide-neutral-100">
+                {debtors.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between py-1">
+                    <span className="font-semibold text-neutral-900">{d.name}</span>
+                    <span className="font-mono font-bold text-red-600">
+                      Nộp {formatVND(-(d.current_balance ?? 0))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1530,6 +1616,7 @@ function ExpenseModal({
       return;
     }
     setSaving(true);
+    toast('Đang lưu khoản chi...', 'info');
     try {
       const allocation_config: Record<string, any> = {};
       if (category === 'OTHER') {
@@ -1550,6 +1637,8 @@ function ExpenseModal({
       const res = editing
         ? await api.put<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses/${editing.id}`, payload)
         : await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses`, payload);
+      invalidateCache(`session:${sessionId}`);
+      invalidateCache('sessions:');
       onSaved(res);
     } catch (err: any) {
       toast(err.message || 'Không lưu được khoản chi', 'error');
@@ -1613,7 +1702,6 @@ function ExpenseModal({
         {payerType === 'MEMBER' && (
           <Field label="Người ứng tiền" hint="Không làm giảm tiền thực tế quỹ cho đến khi Admin hoàn tiền.">
             <Select value={payerMemberId} onChange={(e) => setPayerMemberId(e.target.value)} required>
-              <option value="">— Chọn thành viên —</option>
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.gender === 'MALE' ? 'Nam' : 'Nữ'})
@@ -1639,7 +1727,6 @@ function ExpenseModal({
             {allocationRule === 'SPECIFIC_MEMBER' && (
               <Field label="Thành viên chịu khoản này">
                 <Select value={targetMemberId} onChange={(e) => setTargetMemberId(e.target.value)} required>
-                  <option value="">— Chọn thành viên —</option>
                   {members.map((m) => (
                     <option key={m.id} value={m.id}>{m.name}</option>
                   ))}
@@ -1741,6 +1828,7 @@ function DrinkModal({
     e.preventDefault();
     if (!memberId) return toast('Chọn thành viên uống nước', 'error');
     setSaving(true);
+    toast('Đang lưu nước uống...', 'info');
     try {
       const res = await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/drinks`, {
         expense_id: drinkExpenses[0]?.id || null,
@@ -1751,6 +1839,8 @@ function DrinkModal({
         payer_type: payerType,
         payer_member_id: payerType === 'MEMBER' ? Number(payerMemberId) : null,
       });
+      invalidateCache(`session:${sessionId}`);
+      invalidateCache('sessions:');
       onSaved(res);
     } catch (err: any) {
       toast(err.message, 'error');

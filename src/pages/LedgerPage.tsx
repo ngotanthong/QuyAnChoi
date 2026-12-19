@@ -359,14 +359,14 @@ function CreateLedgerModal({
   useEffect(() => {
     if (!open) return;
     setKind(presetKind);
-    setMemberId(presetMemberId ? String(presetMemberId) : '');
+    setMemberId(presetMemberId ? String(presetMemberId) : members[0] ? String(members[0].id) : '');
     setAmount(presetAmount ? String(presetAmount) : '');
     setIsAdvance(false);
     setPaymentMethod('TRANSFER');
     setReferenceCode('');
     setDescription('Nộp Quỹ');
     setIdempotencyKey(genIdempotencyKey());
-  }, [open, presetKind, presetMemberId, presetAmount]);
+  }, [open, presetKind, presetMemberId, presetAmount, members]);
 
   const selectedMember = members.find((m) => String(m.id) === memberId);
 
@@ -390,6 +390,7 @@ function CreateLedgerModal({
     }
     const entryType = resolveEntryType();
     setSaving(true);
+    toast('Đang ghi vào sổ quỹ...', 'info');
     try {
       const payload: Record<string, any> = {
         entry_type: entryType,
@@ -466,13 +467,13 @@ function CreateLedgerModal({
           }
         >
           <Select value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            <option value="">{kind === 'THU' ? '— Thu chung (không gắn TV) —' : '— Chi chung từ quỹ —'}</option>
             {members.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name} ({(m.balance || 0) > 0 ? '+' : ''}
                 {(m.balance || 0).toLocaleString('vi-VN')}₫)
               </option>
             ))}
+            <option value="">{kind === 'THU' ? 'Thu chung (không gắn TV)' : 'Chi chung từ quỹ'}</option>
           </Select>
         </Field>
 

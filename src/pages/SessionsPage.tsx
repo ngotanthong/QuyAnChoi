@@ -189,7 +189,6 @@ function CreateSessionModal({
   const [title, setTitle] = useState('');
   const [location, setLocation] = useState('');
   const [startTime, setStartTime] = useState('18:00');
-  const [maleX2, setMaleX2] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -201,7 +200,6 @@ function CreateSessionModal({
       setTitle(`Cầu lông ${label} (${today.slice(8, 10)}/${today.slice(5, 7)})`);
       setLocation(defaults.clubInfo.default_location || '');
       setStartTime(defaults.clubInfo.default_start_time || '18:00');
-      setMaleX2(false);
     }
   }, [open, defaults]);
 
@@ -215,7 +213,7 @@ function CreateSessionModal({
         location,
         start_time: startTime,
         court_count: 1,
-        shuttle_male_x2: maleX2,
+        shuttle_male_x2: false,
         confirmDuplicate,
       });
       invalidateCache('sessions:');
@@ -252,18 +250,6 @@ function CreateSessionModal({
             <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
           </Field>
         </div>
-        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/40 p-3">
-          <input
-            type="checkbox"
-            checked={maleX2}
-            onChange={(e) => setMaleX2(e.target.checked)}
-            className="mt-0.5 h-5 w-5 shrink-0 rounded accent-primary"
-          />
-          <div>
-            <p className="text-sm font-medium text-foreground">Bật chế độ Nam x2 tiền cầu</p>
-            <p className="text-xs text-muted-foreground">Nam chịu 2 phần, Nữ chịu 1 phần tiền cầu. Tiền sân chia đều.</p>
-          </div>
-        </label>
         <div className="flex gap-2 pt-2">
           <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
             Hủy

@@ -2,20 +2,43 @@ import type { SessionDetailData } from './types';
 import { CATEGORY_META, formatVND, formatWeekdayDate } from './format';
 
 export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
-  const { session, expenses, preview, members } = data;
-  const memberBalanceMap = new Map(members.map((m) => [m.id, m.current_balance ?? 0]));
+  const { session, expenses, preview, members, settlements } = data;
+  const settled = session.status === 'SETTLED' && settlements.length > 0 ? settlements[0] : null;
+
+  const billLines = settled
+    ? settled.lines.map((l) => ({
+        memberId: l.member_id,
+        name: l.member_name,
+        headCount: l.breakdown?.courtHeadCount || 1,
+        totalCharge: l.total_charge,
+        netDelta: l.net_delta,
+      }))
+    : preview.lines.map((l) => ({
+        memberId: l.memberId,
+        name: l.name,
+        headCount: l.courtHeadCount || 1,
+        totalCharge: l.totalCharge,
+        netDelta: l.netDelta,
+      }));
+
+  const debtors = members
+    .filter((m) => (m.current_balance ?? 0) < 0)
+    .sort((a, b) => (a.current_balance ?? 0) - (b.current_balance ?? 0));
 
   const width = 440;
   const scale = 2;
   const pad = 22;
 
   const expRows = expenses.length > 0 ? expenses.length : 1;
-  const memberRows = preview.lines.length > 0 ? preview.lines.length : 1;
+  const memberRows = billLines.length > 0 ? billLines.length : 1;
+  const debtorSectionHeight = debtors.length > 0 ? 44 + debtors.length * 24 + 14 : 44;
+
   const height =
     96 + // header
-    48 + expRows * 26 + 34 + // expenses section
-    48 + memberRows * 34 + // members section
-    46; // footer
+    48 + expRows * 24 + 36 + // expenses section
+    48 + memberRows * 30 + 16 + // members section
+    debtorSectionHeight + // debtors section
+    44; // footer
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -23,18 +46,15 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  // Clean white receipt background
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
-  // Top accent bar
   ctx.fillStyle = '#2563eb';
   ctx.fillRect(0, 0, width, 6);
 
-  let y = 30;
+  let y = 28;
   ctx.textBaseline = 'top';
 
-  // Header
   ctx.fillStyle = '#111827';
   ctx.font = '700 17px Inter, -apple-system, sans-serif';
   ctx.textAlign = 'center';
@@ -114,19 +134,18 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   drawDashedLine(y);
   y += 14;
 
-  // Section 2: Members
+  // Section 2: Session Settlement Breakdown (100% aligned with settled table)
   ctx.textAlign = 'left';
   ctx.fillStyle = '#6b7280';
   ctx.font = '700 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('THÀNH VIÊN', pad, y);
+  ctx.fillText('CHỐT BUỔI HÔM NAY', pad, y);
   ctx.textAlign = 'right';
-  ctx.fillText('BUỔI NÀY', width - pad - 122, y);
-  ctx.fillText('NỘP / CÒN DƯ', width - pad, y);
+  ctx.fillText('PHẢI CHỊU', width - pad - 122, y);
+  ctx.fillText('CHÊNH LỆCH', width - pad, y);
   y += 22;
 
-  for (const line of preview.lines) {
-    const curBal = memberBalanceMap.get(line.memberId) ?? line.netDelta;
-    const nameLabel = line.courtHeadCount > 1 ? `${line.name} (${line.courtHeadCount})` : line.name;
+  for (const line of billLines) {
+    const nameLabel = line.headCount > 1 ? `${line.name} (${line.headCount})` : line.name;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#111827';
@@ -134,27 +153,58 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     ctx.fillText(nameLabel.length > 20 ? `${nameLabel.slice(0, 19)}…` : nameLabel, pad, y);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = line.netDelta > 0 ? '#059669' : line.netDelta < 0 ? '#dc2626' : '#6b7280';
+    ctx.fillStyle = '#4b5563';
     ctx.font = '500 12px "JetBrains Mono", monospace';
-    ctx.fillText(formatVND(line.netDelta, { signed: true }), width - pad - 122, y);
+    ctx.fillText(formatVND(line.totalCharge), width - pad - 122, y);
 
-    if (curBal < 0) {
+    if (line.netDelta < 0) {
       ctx.fillStyle = '#dc2626';
       ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.fillText(`Nộp ${formatVND(-curBal)}`, width - pad, y);
-    } else if (curBal > 0) {
+      ctx.fillText(`-${formatVND(-line.netDelta)}`, width - pad, y);
+    } else if (line.netDelta > 0) {
       ctx.fillStyle = '#059669';
       ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.fillText(`Dư +${formatVND(curBal)}`, width - pad, y);
+      ctx.fillText(`+${formatVND(line.netDelta)}`, width - pad, y);
     } else {
       ctx.fillStyle = '#6b7280';
       ctx.font = '600 12.5px "JetBrains Mono", monospace';
-      ctx.fillText('Đủ (0₫)', width - pad, y);
+      ctx.fillText('0₫', width - pad, y);
     }
-    y += 32;
+    y += 30;
   }
 
-  y += 4;
+  y += 6;
+  drawDashedLine(y);
+  y += 14;
+
+  // Section 3: Members who still owe money to the fund
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#dc2626';
+  ctx.font = '700 11px Inter, -apple-system, sans-serif';
+  ctx.fillText('CÒN NỢ QUỸ (CHƯA THANH TOÁN ĐỦ)', pad, y);
+  y += 22;
+
+  if (debtors.length === 0) {
+    ctx.fillStyle = '#059669';
+    ctx.font = '600 12px Inter, -apple-system, sans-serif';
+    ctx.fillText('Không có ai còn nợ quỹ', pad, y);
+    y += 24;
+  } else {
+    for (const d of debtors) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#111827';
+      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
+      ctx.fillText(d.name, pad, y);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#dc2626';
+      ctx.font = '700 12.5px "JetBrains Mono", monospace';
+      ctx.fillText(`Nộp ${formatVND(-(d.current_balance ?? 0))}`, width - pad, y);
+      y += 24;
+    }
+  }
+
+  y += 6;
   drawDashedLine(y);
   y += 14;
   ctx.textAlign = 'center';
