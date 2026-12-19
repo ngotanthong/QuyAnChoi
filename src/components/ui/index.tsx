@@ -206,10 +206,18 @@ export function Modal({
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5 pt-safe">
+        <div
+          className={`flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3.5 sm:px-5 ${
+            fullScreenOnMobile ? 'pt-[max(0.875rem,env(safe-area-inset-top))]' : ''
+          }`}
+        >
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-base font-semibold text-foreground">{title}</h3>
-            {subtitle && <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>}
+            <h3 className="truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
+              {title}
+            </h3>
+            {subtitle && (
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{subtitle}</p>
+            )}
           </div>
           <button
             onClick={onClose}
