@@ -12,13 +12,12 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Download } from 'lucide-react';
+import { BarChart3, Trophy } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
-import { useAuth } from '../context/AuthContext';
 import { CATEGORY_META, formatShortVND, formatVND } from '../format';
 import { Amount } from '../components/Amount';
-import { Avatar, Card, EmptyState, Button } from '../components/ui';
+import { Avatar, Card, EmptyState } from '../components/ui';
 import type { ExpenseCategory } from '../types';
 
 interface StatsData {
@@ -52,7 +51,6 @@ const CHART_COLORS: Record<ExpenseCategory, string> = {
 };
 
 export function StatsPage() {
-  const { isAdmin } = useAuth();
   const cached = getCached<StatsData>('stats');
   const [data, setData] = useState<StatsData | null>(cached);
   const [loading, setLoading] = useState(!cached);
@@ -252,23 +250,6 @@ export function StatsPage() {
           )}
         </Card>
       </div>
-
-      {isAdmin && (
-        <Card className="p-4">
-          <h3 className="text-sm font-semibold text-foreground mb-2">Xuất báo cáo (Excel / Google Sheets)</h3>
-          <div className="flex flex-wrap gap-2">
-            <a href="/api/admin/export/csv/ledger">
-              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Sổ quỹ CSV</Button>
-            </a>
-            <a href="/api/admin/export/csv/members">
-              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Công nợ TV CSV</Button>
-            </a>
-            <a href="/api/admin/export/csv/sessions">
-              <Button variant="outline" size="sm"><Download className="h-4 w-4" /> Buổi đánh CSV</Button>
-            </a>
-          </div>
-        </Card>
-      )}
     </div>
   );
 }

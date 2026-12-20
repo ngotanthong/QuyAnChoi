@@ -1327,7 +1327,7 @@ function ShareSummaryCard({
   onOpenFullModal?: () => void;
 }) {
   const { toast } = useToast();
-  const { session, expenses, preview, members, settlements } = data;
+  const { session, expenses, drinkItems, preview, members, settlements } = data;
   const settled = session.status === 'SETTLED' && settlements.length > 0 ? settlements[0] : null;
   const billLines = settled
     ? settled.lines.map((l) => ({
@@ -1449,20 +1449,32 @@ function ShareSummaryCard({
 
           {/* 1. Expenses today */}
           <div className="space-y-1.5 border-b border-dashed border-neutral-300 pb-3">
-            {expenses.map((exp) => (
-              <div key={exp.id} className="flex items-center justify-between gap-2">
-                <span className="truncate text-neutral-700">
-                  <strong className="text-neutral-900">{CATEGORY_META[exp.category].label}</strong>
-                  {exp.note ? ` (${exp.note})` : ''}
-                  <span className="text-neutral-400">
-                    {' '}· {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ'}
+            {expenses.map((exp) => {
+              const linkedDrinks = exp.category === 'DRINK' ? drinkItems.filter((d) => d.expense_id === exp.id) : [];
+              const drinkList = linkedDrinks.length > 0 ? linkedDrinks : (exp.category === 'DRINK' ? drinkItems : []);
+              const drinkNames = [...new Set(drinkList.map((d) => d.member_name).filter(Boolean))];
+              const detailText =
+                exp.category === 'DRINK' && drinkNames.length > 0
+                  ? ` (${drinkNames.join(', ')})`
+                  : exp.note
+                  ? ` (${exp.note})`
+                  : '';
+
+              return (
+                <div key={exp.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-neutral-700">
+                    <strong className="text-neutral-900">{CATEGORY_META[exp.category].label}</strong>
+                    {detailText}
+                    <span className="text-neutral-400">
+                      {' '}· {exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ'}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 font-mono font-semibold text-neutral-900">
-                  {formatVND(exp.amount)}
-                </span>
-              </div>
-            ))}
+                  <span className="shrink-0 font-mono font-semibold text-neutral-900">
+                    {formatVND(exp.amount)}
+                  </span>
+                </div>
+              );
+            })}
             <div className="flex items-center justify-between border-t border-dashed border-neutral-200 pt-1.5 text-sm font-bold text-neutral-900">
               <span>TỔNG CHI</span>
               <span className="font-mono">{formatVND(preview.totals.totalExpense)}</span>
@@ -1502,20 +1514,20 @@ function ShareSummaryCard({
             </div>
           </div>
 
-          {/* 3. Unpaid Debtors List */}
+          {/* 3. Unpaid Members List */}
           <div className="space-y-1.5">
             <p className="text-[10px] font-bold uppercase tracking-wider text-red-600">
-              Còn nợ quỹ (chưa thanh toán đủ)
+              Chưa thanh toán
             </p>
             {debtors.length === 0 ? (
-              <p className="text-xs font-medium text-emerald-600">Không có ai còn nợ quỹ</p>
+              <p className="text-xs font-medium text-emerald-600">Tất cả đã thanh toán đủ</p>
             ) : (
               <div className="divide-y divide-neutral-100">
                 {debtors.map((d) => (
                   <div key={d.id} className="flex items-center justify-between py-1">
                     <span className="font-semibold text-neutral-900">{d.name}</span>
                     <span className="font-mono font-bold text-red-600">
-                      Nộp {formatVND(-(d.current_balance ?? 0))}
+                      {formatVND(-(d.current_balance ?? 0))}
                     </span>
                   </div>
                 ))}
@@ -1655,26 +1667,40 @@ function ExpenseModal({
       subtitle="Mỗi khoản chi gắn duy nhất 1 nguồn trả (Quỹ hoặc Thành viên ứng)."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Loại chi phí">
-            <Select value={category} onChange={(e) => onChangeCategory(e.target.value as ExpenseCategory)}>
-              <option value="COURT">Tiền sân (chia đều người đánh)</option>
-              <option value="SHUTTLE">Tiền cầu (Nam x2 nếu bật)</option>
-              <option value="FOOD">Ăn uống (chia đều người ăn)</option>
-              <option value="DRINK">Nước uống (theo chai × đơn giá)</option>
-              <option value="OTHER">Chi phí khác (quy tắc riêng)</option>
-            </Select>
-          </Field>
+        <Field label="Loại chi phí">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                { id: 'COURT', label: 'Tiền sân' },
+                { id: 'SHUTTLE', label: 'Tiền cầu' },
+                { id: 'FOOD', label: 'Ăn uống' },
+                { id: 'OTHER', label: 'Khác' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeCategory(opt.id)}
+                className={`h-11 rounded-xl border px-3 text-sm font-medium transition-colors cursor-pointer ${
+                  category === opt.id
+                    ? 'border-primary bg-accent text-accent-foreground font-semibold'
+                    : 'border-border bg-card text-foreground hover:bg-muted'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </Field>
 
-          <Field label="Số tiền (VNĐ)">
-            <MoneyInput
-              value={amount}
-              onValueChange={setAmount}
-              required
-              placeholder="240.000"
-            />
-          </Field>
-        </div>
+        <Field label="Số tiền (VNĐ)">
+          <MoneyInput
+            value={amount}
+            onValueChange={setAmount}
+            required
+            placeholder="240.000"
+          />
+        </Field>
 
         <Field label="Nguồn thanh toán">
           <div className="grid grid-cols-2 gap-2">

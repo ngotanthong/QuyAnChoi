@@ -48,6 +48,7 @@ export async function getFundSummary(db) {
         m.gender,
         m.is_active,
         m.avatar_color,
+        m.created_at,
         COALESCE(SUM(l.member_balance_delta), 0) AS balance,
         COALESCE(SUM(CASE WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount ELSE 0 END), 0) AS total_contributed,
         COALESCE(SUM(CASE WHEN l.entry_type = 'MEMBER_ADVANCE' THEN l.amount ELSE 0 END), 0) AS total_advanced,

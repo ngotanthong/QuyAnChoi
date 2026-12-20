@@ -2,21 +2,23 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Search,
   UserPlus,
-  QrCode,
   ArrowDownLeft,
   ArrowUpRight,
   Users,
   Edit3,
   ChevronRight,
+  Download,
+  Copy,
+  Check,
+  QrCode,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
 import type { BankInfo, Gender, LedgerEntry, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime, LEDGER_TYPE_META } from '../format';
+import { formatDate, formatDateTime, formatVND, LEDGER_TYPE_META } from '../format';
 import { Amount, BalanceLabel } from '../components/Amount';
-import { VietQRModal } from '../components/VietQRModal';
-import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea, useToast } from '../components/ui';
+import { Avatar, Badge, Button, Card, EmptyState, Field, Input, Modal, Select, useToast } from '../components/ui';
 
 export function MembersPage({
   onQuickLedger,
@@ -192,7 +194,7 @@ export function MembersPage({
                       </div>
                       <p className="text-xs text-muted-foreground">
                         {m.gender === 'MALE' ? 'Nam' : 'Nữ'}
-                        {m.nickname ? ` · ${m.nickname}` : ''}
+                        {m.created_at ? ` · Gia nhập ${formatDate(m.created_at)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -254,10 +256,7 @@ function MemberFormModal({
 }) {
   const { toast } = useToast();
   const [name, setName] = useState('');
-  const [nickname, setNickname] = useState('');
-  const [phone, setPhone] = useState('');
   const [gender, setGender] = useState<Gender>('MALE');
-  const [note, setNote] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -265,17 +264,11 @@ function MemberFormModal({
     if (!open) return;
     if (editing) {
       setName(editing.name);
-      setNickname(editing.nickname || '');
-      setPhone(editing.phone || '');
       setGender(editing.gender);
-      setNote(editing.note || '');
       setIsActive(Boolean(editing.is_active));
     } else {
       setName('');
-      setNickname('');
-      setPhone('');
       setGender('MALE');
-      setNote('');
       setIsActive(true);
     }
   }, [open, editing]);
@@ -283,13 +276,11 @@ function MemberFormModal({
   const submit = async (e: React.FormEvent, confirmDuplicate = false) => {
     e.preventDefault();
     setSaving(true);
+    toast('Đang lưu thành viên...', 'info');
     try {
       const payload = {
         name: name.trim(),
-        nickname: nickname.trim() || null,
-        phone: phone.trim() || null,
         gender,
-        note: note.trim() || null,
         is_active: isActive,
         confirmDuplicate,
       };
@@ -317,27 +308,16 @@ function MemberFormModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={editing ? 'Sửa thông tin thành viên' : 'Thêm thành viên mới'}>
+    <Modal open={open} onClose={onClose} title={editing ? 'Sửa thành viên' : 'Thêm thành viên mới'}>
       <form onSubmit={(e) => submit(e)} className="space-y-4">
         <Field label="Họ và tên">
           <Input value={name} onChange={(e) => setName(e.target.value)} required placeholder="VD: Nguyễn Văn A" />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Giới tính" hint="Dùng để tính Nam x2 tiền cầu.">
-            <Select value={gender} onChange={(e) => setGender(e.target.value as Gender)}>
-              <option value="MALE">Nam</option>
-              <option value="FEMALE">Nữ</option>
-            </Select>
-          </Field>
-          <Field label="Biệt danh (tùy chọn)">
-            <Input value={nickname} onChange={(e) => setNickname(e.target.value)} placeholder="VD: Minh Cầu" />
-          </Field>
-        </div>
-        <Field label="Số điện thoại (chỉ Admin xem)">
-          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="09xx..." />
-        </Field>
-        <Field label="Ghi chú">
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ghi chú thêm..." />
+        <Field label="Giới tính" hint="Dùng để tính Nam x2 tiền cầu. Ngày gia nhập tự động lưu hôm nay.">
+          <Select value={gender} onChange={(e) => setGender(e.target.value as Gender)}>
+            <option value="MALE">Nam</option>
+            <option value="FEMALE">Nữ</option>
+          </Select>
         </Field>
         {editing && (
           <label className="flex items-center gap-2.5 text-sm cursor-pointer">
@@ -347,7 +327,7 @@ function MemberFormModal({
               onChange={(e) => setIsActive(e.target.checked)}
               className="h-4 w-4 accent-primary"
             />
-            <span>Đang hoạt động (bỏ chọn nếu ngưng tham gia — lịch sử tài chính vẫn giữ nguyên)</span>
+            <span>Đang hoạt động (bỏ chọn nếu ngưng tham gia — lịch sử vẫn giữ nguyên)</span>
           </label>
         )}
         <div className="flex gap-2 pt-2">
@@ -377,11 +357,13 @@ function MemberDetailModal({
   onQuickLedger: (type: 'FUND_CONTRIBUTION' | 'MEMBER_REFUND', amount?: number) => void;
 }) {
   const { isAdmin } = useAuth();
+  const { toast } = useToast();
   const [data, setData] = useState<{ member: Member; ledger: LedgerEntry[] } | null>(null);
-  const [showQR, setShowQR] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [savingQr, setSavingQr] = useState(false);
 
   useEffect(() => {
-    api.get(`/api/members/${memberId}`).then(setData).catch(() => { });
+    api.get(`/api/members/${memberId}`).then(setData).catch(() => {});
   }, [memberId]);
 
   if (!data) {
@@ -394,92 +376,188 @@ function MemberDetailModal({
 
   const { member, ledger } = data;
   const bal = member.balance || 0;
+  const hasBank = Boolean(bankInfo.bank_bin && bankInfo.account_number);
+  const absAmount = Math.max(0, Math.round(Math.abs(bal)));
+  const cleanName = member.name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9 ]/g, '')
+    .trim();
+  const transferContent = `${bankInfo.transfer_prefix || 'QCL'} ${cleanName}`.trim();
+  const qrUrl = hasBank
+    ? `https://img.vietqr.io/image/${encodeURIComponent(bankInfo.bank_bin!)}-${encodeURIComponent(
+        bankInfo.account_number!
+      )}-compact2.png?amount=${absAmount}&addInfo=${encodeURIComponent(transferContent)}${
+        bankInfo.account_name ? `&accountName=${encodeURIComponent(bankInfo.account_name)}` : ''
+      }`
+    : '';
+
+  const copyText = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+      toast(`Đã sao chép ${label}`, 'success');
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      toast('Không sao chép được', 'error');
+    }
+  };
+
+  const handleSaveQr = async () => {
+    if (!qrUrl) return;
+    setSavingQr(true);
+    try {
+      const resp = await fetch(qrUrl);
+      const blob = await resp.blob();
+      const fileName = `vietqr-${cleanName.toLowerCase().replace(/\s+/g, '-') || member.id}.png`;
+      const file = new File([blob], fileName, { type: blob.type || 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `QR đóng quỹ - ${member.name}` });
+        return;
+      }
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(objUrl);
+      toast('Đã lưu ảnh QR!', 'success');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') {
+        window.open(qrUrl, '_blank');
+      }
+    } finally {
+      setSavingQr(false);
+    }
+  };
 
   return (
-    <>
-      <Modal
-        open
-        onClose={onClose}
-        title={member.name}
-        subtitle={`${member.gender === 'MALE' ? 'Nam' : 'Nữ'} · ${member.settledSessionsCount || 0} buổi đã chốt`}
-      >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-4">
-            <div className="flex items-center gap-3">
-              <Avatar name={member.name} color={member.avatar_color} size="lg" />
-              <div>
-                <p className="text-xs text-muted-foreground">Số dư hiện tại</p>
-                <Amount value={bal} signed colored className="text-2xl font-bold" />
-                <div className="mt-0.5"><BalanceLabel balance={bal} /></div>
-              </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={member.name}
+      subtitle={`${member.gender === 'MALE' ? 'Nam' : 'Nữ'} · Gia nhập ${formatDate(member.created_at)} · ${member.settledSessionsCount || 0} buổi`}
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-4">
+          <div className="flex items-center gap-3">
+            <Avatar name={member.name} color={member.avatar_color} size="lg" />
+            <div>
+              <p className="text-xs text-muted-foreground">Số dư hiện tại</p>
+              <Amount value={bal} signed colored className="text-2xl font-bold" />
+              <div className="mt-0.5"><BalanceLabel balance={bal} /></div>
             </div>
-            {isAdmin && (
-              <Button variant="ghost" size="icon" onClick={() => onEdit(member)} aria-label="Sửa">
-                <Edit3 className="h-4 w-4" />
-              </Button>
+          </div>
+          {isAdmin && (
+            <Button variant="ghost" size="icon" onClick={() => onEdit(member)} aria-label="Sửa">
+              <Edit3 className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+
+        {/* Auto-show QR directly when member owes money (bal < 0) */}
+        {bal < 0 && (
+          <div className="space-y-3 rounded-xl border border-primary/25 bg-muted/30 p-3.5">
+            {!hasBank ? (
+              <div className="flex items-center gap-2.5 text-xs text-muted-foreground">
+                <QrCode className="h-5 w-5 shrink-0" />
+                <span>Admin chưa cấu hình tài khoản ngân hàng trong Cài đặt để hiện mã VietQR.</span>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col items-center rounded-xl border border-border bg-white p-3">
+                  <img src={qrUrl} alt="Mã VietQR chuyển khoản" className="w-full max-w-[230px] rounded-lg" />
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">STK ({bankInfo.bank_name || bankInfo.bank_bin})</span>
+                    <button
+                      onClick={() => copyText('STK', bankInfo.account_number!)}
+                      className="inline-flex items-center gap-1 font-mono font-semibold text-primary cursor-pointer"
+                    >
+                      {bankInfo.account_number}
+                      {copied === 'STK' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Số tiền</span>
+                    <button
+                      onClick={() => copyText('số tiền', String(absAmount))}
+                      className="inline-flex items-center gap-1 font-mono font-bold text-negative cursor-pointer"
+                    >
+                      {formatVND(absAmount)}
+                      {copied === 'số tiền' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Nội dung</span>
+                    <button
+                      onClick={() => copyText('nội dung', transferContent)}
+                      className="inline-flex items-center gap-1 font-mono font-semibold text-foreground cursor-pointer"
+                    >
+                      {transferContent}
+                      {copied === 'nội dung' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <Button variant="outline" className="w-full" onClick={handleSaveQr} disabled={savingQr}>
+                  <Download className="h-4 w-4" /> {savingQr ? 'Đang tải QR...' : 'Lưu QR'}
+                </Button>
+              </>
             )}
           </div>
+        )}
 
+        {isAdmin && (
           <div className="flex flex-wrap gap-2">
-            {bal < 0 && (
-              <Button className="flex-1" onClick={() => setShowQR(true)}>
-                <QrCode className="h-4 w-4" /> Quét QR đóng quỹ
-              </Button>
-            )}
-            {isAdmin && (
-              <Button
-                variant={bal < 0 ? 'outline' : 'primary'}
-                className="flex-1"
-                onClick={() => onQuickLedger('FUND_CONTRIBUTION', bal < 0 ? -bal : undefined)}
-              >
-                <ArrowDownLeft className="h-4 w-4 text-positive" /> Ghi thu tiền
-              </Button>
-            )}
-            {isAdmin && bal > 0 && (
+            <Button
+              variant={bal < 0 ? 'outline' : 'primary'}
+              className="flex-1"
+              onClick={() => onQuickLedger('FUND_CONTRIBUTION', bal < 0 ? -bal : undefined)}
+            >
+              <ArrowDownLeft className="h-4 w-4 text-positive" /> Ghi thu tiền
+            </Button>
+            {bal > 0 && (
               <Button variant="outline" className="flex-1" onClick={() => onQuickLedger('MEMBER_REFUND', bal)}>
                 <ArrowUpRight className="h-4 w-4 text-warning" /> Hoàn tiền
               </Button>
             )}
           </div>
+        )}
 
-          <div>
-            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Lịch sử giao dịch tài khoản ({ledger.length})
-            </h4>
-            {ledger.length === 0 ? (
-              <p className="rounded-lg bg-muted/40 py-6 text-center text-xs text-muted-foreground">
-                Chưa có phát sinh nào.
-              </p>
-            ) : (
-              <div className="divide-y divide-border rounded-xl border border-border">
-                {ledger.map((l) => {
-                  const meta = LEDGER_TYPE_META[l.entry_type] || { short: l.entry_type, tone: 'neutral' };
-                  return (
-                    <div key={l.id} className="flex items-start justify-between gap-2 p-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge tone={meta.tone}>{meta.short}</Badge>
-                          <span className="font-mono text-[10px] text-muted-foreground">{formatDateTime(l.occurred_at)}</span>
-                        </div>
-                        <p className="mt-1 text-foreground">{l.description}</p>
+        <div>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Lịch sử giao dịch tài khoản ({ledger.length})
+          </h4>
+          {ledger.length === 0 ? (
+            <p className="rounded-lg bg-muted/40 py-6 text-center text-xs text-muted-foreground">
+              Chưa có phát sinh nào.
+            </p>
+          ) : (
+            <div className="divide-y divide-border rounded-xl border border-border">
+              {ledger.map((l) => {
+                const meta = LEDGER_TYPE_META[l.entry_type] || { short: l.entry_type, tone: 'neutral' };
+                return (
+                  <div key={l.id} className="flex items-start justify-between gap-2 p-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={meta.tone}>{meta.short}</Badge>
+                        <span className="font-mono text-[10px] text-muted-foreground">{formatDateTime(l.occurred_at)}</span>
                       </div>
-                      <Amount value={l.member_balance_delta} signed colored className="shrink-0 text-sm font-bold" />
+                      <p className="mt-1 text-foreground">{l.description}</p>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                    <Amount value={l.member_balance_delta} signed colored className="shrink-0 text-sm font-bold" />
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </Modal>
-
-      <VietQRModal
-        open={showQR}
-        onClose={() => setShowQR(false)}
-        bankInfo={bankInfo}
-        memberName={member.name}
-        amount={bal < 0 ? -bal : 0}
-      />
-    </>
+      </div>
+    </Modal>
   );
 }

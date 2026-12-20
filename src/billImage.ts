@@ -2,7 +2,7 @@ import type { SessionDetailData } from './types';
 import { CATEGORY_META, formatVND, formatWeekdayDate } from './format';
 
 export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
-  const { session, expenses, preview, members, settlements } = data;
+  const { session, expenses, drinkItems, preview, members, settlements } = data;
   const settled = session.status === 'SETTLED' && settlements.length > 0 ? settlements[0] : null;
 
   const billLines = settled
@@ -103,12 +103,21 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     for (const exp of expenses) {
       const cat = CATEGORY_META[exp.category]?.label || exp.category;
       const payer = exp.payer_type === 'MEMBER' ? `${exp.payer_member_name} ứng` : 'Quỹ';
-      const label = exp.note ? `${cat} (${exp.note})` : cat;
+      let label = exp.note ? `${cat} (${exp.note})` : cat;
+
+      if (exp.category === 'DRINK') {
+        const linked = drinkItems.filter((d) => d.expense_id === exp.id);
+        const items = linked.length > 0 ? linked : drinkItems;
+        const names = [...new Set(items.map((d) => d.member_name).filter(Boolean))];
+        if (names.length > 0) {
+          label = `${cat} (${names.join(', ')})`;
+        }
+      }
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#111827';
       ctx.font = '500 12.5px Inter, -apple-system, sans-serif';
-      const clipped = label.length > 28 ? `${label.slice(0, 27)}…` : label;
+      const clipped = label.length > 30 ? `${label.slice(0, 29)}…` : label;
       ctx.fillText(`${clipped} · ${payer}`, pad, y);
 
       ctx.textAlign = 'right';
@@ -177,17 +186,17 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   drawDashedLine(y);
   y += 14;
 
-  // Section 3: Members who still owe money to the fund
+  // Section 3: Unpaid Members
   ctx.textAlign = 'left';
   ctx.fillStyle = '#dc2626';
   ctx.font = '700 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('CÒN NỢ QUỸ (CHƯA THANH TOÁN ĐỦ)', pad, y);
+  ctx.fillText('CHƯA THANH TOÁN', pad, y);
   y += 22;
 
   if (debtors.length === 0) {
     ctx.fillStyle = '#059669';
     ctx.font = '600 12px Inter, -apple-system, sans-serif';
-    ctx.fillText('Không có ai còn nợ quỹ', pad, y);
+    ctx.fillText('Tất cả đã thanh toán đủ', pad, y);
     y += 24;
   } else {
     for (const d of debtors) {
@@ -199,7 +208,7 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
       ctx.textAlign = 'right';
       ctx.fillStyle = '#dc2626';
       ctx.font = '700 12.5px "JetBrains Mono", monospace';
-      ctx.fillText(`Nộp ${formatVND(-(d.current_balance ?? 0))}`, width - pad, y);
+      ctx.fillText(formatVND(-(d.current_balance ?? 0)), width - pad, y);
       y += 24;
     }
   }

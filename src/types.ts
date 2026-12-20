@@ -71,6 +71,7 @@ export interface Member {
   is_active: number;
   note?: string | null;
   avatar_color: string;
+  created_at?: string;
   balance?: number;
   current_balance?: number;
   total_contributed?: number;

@@ -69,6 +69,7 @@ export function createPublicRouter(db) {
       gender: m.gender,
       is_active: m.is_active,
       avatar_color: m.avatar_color,
+      created_at: m.created_at,
       balance: m.balance,
       total_contributed: m.total_contributed,
       total_advanced: m.total_advanced,
