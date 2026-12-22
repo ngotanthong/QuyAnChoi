@@ -12,7 +12,7 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy } from 'lucide-react';
+import { BarChart3, Trophy, Crown } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
 import { CATEGORY_META, formatShortVND, formatVND } from '../format';
@@ -32,7 +32,7 @@ interface StatsData {
     total: number;
   }>;
   categoryTotals: Array<{ category: ExpenseCategory; total: number; count: number }>;
-  cashflowMonthly: Array<{ month: string; inflow: number; outflow: number }>;
+  topContributors: Array<{ id: number; name: string; avatar_color: string; total_contributed: number; contribution_count: number }>;
   topAttendance: Array<{ id: number; name: string; avatar_color: string; sessions_played: number; guests_brought: number }>;
   totals: {
     settled_sessions: number;
@@ -192,33 +192,60 @@ export function StatsPage() {
         </Card>
       </div>
 
-      {/* Cashflow & Top Attendance */}
+      {/* Top Contributors & Top Attendance */}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="p-4">
-          <h2 className="mb-3 text-sm font-semibold text-foreground">Dòng tiền thực tế vào / ra quỹ</h2>
-          {data.cashflowMonthly.length === 0 ? (
-            <p className="py-10 text-center text-xs text-muted-foreground">Chưa có dòng tiền thực tế.</p>
+          <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <Crown className="h-4 w-4 text-amber-500" /> Top đóng tiền nhiều nhất
+          </h2>
+          {!data.topContributors || data.topContributors.length === 0 ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">Chưa có dữ liệu đóng quỹ.</p>
           ) : (
-            <div className="h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.cashflowMonthly}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }} />
-                  <YAxis tickFormatter={formatShortVND} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} width={48} />
-                  <Tooltip
-                    formatter={(val: any, name: any) => [formatVND(Number(val)), String(name)]}
-                    contentStyle={{
-                      background: 'var(--card)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '0.75rem',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
-                  <Bar dataKey="inflow" name="Thu vào quỹ" fill="#059669" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="outflow" name="Chi từ quỹ" fill="#dc2626" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="space-y-2">
+              {data.topContributors.map((m, idx) => {
+                const rankStyle =
+                  idx === 0
+                    ? 'border-amber-400/50 bg-amber-500/10'
+                    : idx === 1
+                    ? 'border-slate-400/40 bg-slate-500/10'
+                    : idx === 2
+                    ? 'border-orange-400/40 bg-orange-500/10'
+                    : 'border-transparent hover:bg-muted/30';
+                const badgeStyle =
+                  idx === 0
+                    ? 'bg-amber-500 text-white'
+                    : idx === 1
+                    ? 'bg-slate-500 text-white'
+                    : idx === 2
+                    ? 'bg-orange-500 text-white'
+                    : 'bg-secondary text-muted-foreground';
+
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${rankStyle}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${badgeStyle}`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <Avatar name={m.name} color={m.avatar_color} size={idx < 3 ? 'md' : 'sm'} />
+                      <div className="min-w-0">
+                        <p className={`truncate text-foreground ${idx < 3 ? 'text-sm font-bold' : 'text-sm font-medium'}`}>
+                          {m.name}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">{m.contribution_count} lần đóng</p>
+                      </div>
+                    </div>
+                    <Amount
+                      value={m.total_contributed}
+                      className={`shrink-0 font-bold text-positive ${idx === 0 ? 'text-base' : 'text-sm'}`}
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
         </Card>
@@ -230,22 +257,52 @@ export function StatsPage() {
           {data.topAttendance.length === 0 ? (
             <p className="py-10 text-center text-xs text-muted-foreground">Chưa có dữ liệu điểm danh đã chốt.</p>
           ) : (
-            <div className="divide-y divide-border">
-              {data.topAttendance.map((m, idx) => (
-                <div key={m.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-5 font-mono text-xs font-bold text-muted-foreground">#{idx + 1}</span>
-                    <Avatar name={m.name} color={m.avatar_color} size="sm" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">{m.name}</p>
-                      {m.guests_brought > 0 && (
-                        <p className="text-[11px] text-muted-foreground">Đã dẫn {m.guests_brought} khách</p>
-                      )}
+            <div className="space-y-2">
+              {data.topAttendance.map((m, idx) => {
+                const rankStyle =
+                  idx === 0
+                    ? 'border-amber-400/50 bg-amber-500/10'
+                    : idx === 1
+                    ? 'border-slate-400/40 bg-slate-500/10'
+                    : idx === 2
+                    ? 'border-orange-400/40 bg-orange-500/10'
+                    : 'border-transparent hover:bg-muted/30';
+                const badgeStyle =
+                  idx === 0
+                    ? 'bg-amber-500 text-white'
+                    : idx === 1
+                    ? 'bg-slate-500 text-white'
+                    : idx === 2
+                    ? 'bg-orange-500 text-white'
+                    : 'bg-secondary text-muted-foreground';
+
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${rankStyle}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${badgeStyle}`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <Avatar name={m.name} color={m.avatar_color} size={idx < 3 ? 'md' : 'sm'} />
+                      <div className="min-w-0">
+                        <p className={`truncate text-foreground ${idx < 3 ? 'text-sm font-bold' : 'text-sm font-medium'}`}>
+                          {m.name}
+                        </p>
+                        {m.guests_brought > 0 && (
+                          <p className="text-[11px] text-muted-foreground">Đã dẫn {m.guests_brought} khách</p>
+                        )}
+                      </div>
                     </div>
+                    <span className={`shrink-0 font-mono font-bold text-primary ${idx === 0 ? 'text-base' : 'text-sm'}`}>
+                      {m.sessions_played} buổi
+                    </span>
                   </div>
-                  <span className="font-mono text-sm font-bold text-primary">{m.sessions_played} buổi</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>

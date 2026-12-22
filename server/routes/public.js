@@ -244,7 +244,7 @@ export function createPublicRouter(db) {
   router.get('/stats', async (req, res) => {
     const months = Math.min(24, Math.max(3, Number(req.query.months || 6)));
 
-    const [monthlyExpensesDesc, categoryTotals, cashflowDesc, topAttendance, totalsRow] = await Promise.all([
+    const [monthlyExpensesDesc, categoryTotals, topContributors, topAttendance, totalsRow] = await Promise.all([
       db.all(
         `SELECT
            substr(s.play_date, 1, 7) AS month,
@@ -273,18 +273,27 @@ export function createPublicRouter(db) {
         WHERE s.status = 'SETTLED' AND s.is_deleted = 0
         GROUP BY e.category
       `),
-      db.all(
-        `SELECT
-           substr(occurred_at, 1, 7) AS month,
-           COALESCE(SUM(CASE WHEN fund_cash_delta > 0 THEN fund_cash_delta ELSE 0 END), 0) AS inflow,
-           COALESCE(SUM(CASE WHEN fund_cash_delta < 0 THEN -fund_cash_delta ELSE 0 END), 0) AS outflow
-         FROM ledger_entries
-         WHERE fund_cash_delta != 0
-         GROUP BY substr(occurred_at, 1, 7)
-         ORDER BY month DESC
-         LIMIT ?`,
-        months
-      ),
+      db.all(`
+        SELECT
+          m.id,
+          m.name,
+          m.avatar_color,
+          COALESCE(SUM(
+            CASE
+              WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+              WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+              ELSE 0
+            END
+          ), 0) AS total_contributed,
+          COUNT(CASE WHEN l.entry_type = 'FUND_CONTRIBUTION' AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of_id = l.id) THEN 1 END) AS contribution_count
+        FROM members m
+        LEFT JOIN ledger_entries l ON l.member_id = m.id
+        LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+        GROUP BY m.id
+        HAVING total_contributed > 0
+        ORDER BY total_contributed DESC, m.name ASC
+        LIMIT 10
+      `),
       db.all(`
         SELECT
           m.id,
@@ -313,7 +322,12 @@ export function createPublicRouter(db) {
     res.json({
       monthlyExpenses: [...monthlyExpensesDesc].reverse(),
       categoryTotals,
-      cashflowMonthly: [...cashflowDesc].reverse(),
+      topContributors: topContributors.map((r) => ({
+        ...r,
+        id: Number(r.id),
+        total_contributed: Number(r.total_contributed || 0),
+        contribution_count: Number(r.contribution_count || 0),
+      })),
       topAttendance,
       totals: totalsRow,
     });
