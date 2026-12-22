@@ -195,6 +195,44 @@
   }
 }
 
+/* Modern rotating orbital loader for Welcome Splash */
+.splash-orbit-ring {
+  border: 2.5px solid transparent;
+  border-top-color: var(--primary);
+  border-right-color: oklch(0.75 0.14 230);
+  animation: splash-spin 1.1s linear infinite;
+}
+
+.splash-orbit-ring-reverse {
+  border: 2px solid transparent;
+  border-bottom-color: oklch(0.78 0.12 200);
+  border-left-color: var(--primary);
+  opacity: 0.65;
+  animation: splash-spin 1.7s linear infinite reverse;
+}
+
+@keyframes splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Subtle Noel frost surface accent */
+.noel-frost-bar {
+  background-image: linear-gradient(
+    180deg,
+    rgba(224, 242, 254, 0.45) 0%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+.dark .noel-frost-bar {
+  background-image: linear-gradient(
+    180deg,
+    rgba(56, 189, 248, 0.1) 0%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
 /* Soft subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

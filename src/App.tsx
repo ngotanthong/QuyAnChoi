@@ -10,10 +10,12 @@ import {
   Moon,
   Lock,
   ShieldCheck,
+  Snowflake,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { Card, ToastProvider } from './components/ui';
+import { NoelSnowfall, WelcomeSplashOverlay } from './components/SeasonalDecor';
 import { api, subscribeApiBusy } from './api';
 import { getCached, setCached } from './cache';
 
@@ -60,19 +62,52 @@ function AppShell() {
     memberId?: number;
     amount?: number;
   } | null>(null);
-  const [clubName, setClubName] = useState(() => getCached<any>('overview')?.clubInfo?.name || 'Quỹ Cầu Lông');
+  const [clubName, setClubName] = useState(() => getCached<any>('overview')?.clubInfo?.name || 'Đập hụt');
   const [apiBusy, setApiBusy] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
+  const [noelMode, setNoelMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('qcl_noel');
+      if (saved === '0') return false;
+      if (saved === '1') return true;
+    } catch {}
+    return new Date().getMonth() === 11; // Auto-enable in December (Noel)
+  });
+
+  const toggleNoel = () => {
+    setNoelMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('qcl_noel', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => subscribeApiBusy(setApiBusy), []);
 
   useEffect(() => {
     let active = true;
+    const minWait = new Promise((r) => setTimeout(r, 750));
+    const maxWait = setTimeout(() => {
+      if (active) setShowSplash(false);
+    }, 1800);
+
     // Prefetch all main tabs in parallel on startup so switching tabs is instant
-    Promise.allSettled([
-      api.get('/api/overview').then((res) => {
+    const overviewPromise = api
+      .get('/api/overview')
+      .then((res) => {
         setCached('overview', res);
         if (active && res?.clubInfo?.name) setClubName(res.clubInfo.name);
-      }),
+      })
+      .catch(() => {});
+
+    Promise.all([overviewPromise, minWait]).finally(() => {
+      clearTimeout(maxWait);
+      if (active) setShowSplash(false);
+    });
+
+    Promise.allSettled([
       api.get('/api/sessions').then((res) => {
         setCached('sessions:ALL', res.sessions);
         const topIds: number[] = (res.sessions || []).slice(0, 3).map((s: any) => s.id);
@@ -92,6 +127,7 @@ function AppShell() {
     ]);
     return () => {
       active = false;
+      clearTimeout(maxWait);
     };
   }, [isAdmin]);
 
@@ -139,12 +175,17 @@ function AppShell() {
 
   return (
     <div className="flex min-h-dvh bg-background text-foreground">
+      <WelcomeSplashOverlay visible={showSplash} />
+      <NoelSnowfall enabled={noelMode} />
+
       {/* Desktop Sidebar (ZFlow sidebar tokens) */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex sticky top-0 h-dvh">
-        <div className="flex items-center gap-3 border-b border-sidebar-border px-5 py-4">
+        <div className={`flex items-center gap-3 border-b border-sidebar-border px-5 py-4 ${noelMode ? 'noel-frost-bar' : ''}`}>
           <img src="/icons/icon.svg" alt="Logo" className="h-9 w-9 rounded-xl shadow-xs" />
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-sidebar-foreground">{clubName}</p>
+            <p className="truncate text-sm font-bold text-sidebar-foreground">
+              {clubName} {noelMode ? '❄️' : ''}
+            </p>
             <p className="text-[11px] text-muted-foreground">
               {isAdmin ? `Admin: ${admin?.username}` : 'Chế độ xem minh bạch'}
             </p>
@@ -187,6 +228,13 @@ function AppShell() {
 
         <div className="space-y-2 border-t border-sidebar-border p-3">
           <button
+            onClick={toggleNoel}
+            className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+          >
+            <span>{noelMode ? 'Hiệu ứng Noel: Bật' : 'Hiệu ứng Noel: Tắt'}</span>
+            <Snowflake className={`h-4 w-4 ${noelMode ? 'text-sky-500' : 'text-muted-foreground'}`} />
+          </button>
+          <button
             onClick={toggleTheme}
             className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
           >
@@ -208,7 +256,7 @@ function AppShell() {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top App Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe">
+        <header className={`sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe ${noelMode ? 'noel-frost-bar' : ''}`}>
           {apiBusy && (
             <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-0.5 overflow-hidden bg-primary/15">
               <div className="h-full w-1/3 animate-[loading-slide_1s_ease-in-out_infinite] bg-primary" />
@@ -225,6 +273,16 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              onClick={toggleNoel}
+              className={`flex h-9 w-9 items-center justify-center rounded-lg border bg-card hover:bg-muted md:hidden cursor-pointer ${
+                noelMode ? 'border-sky-400/50 text-sky-500' : 'border-border text-muted-foreground'
+              }`}
+              aria-label="Bật/tắt hiệu ứng Noel"
+              title="Hiệu ứng Noel"
+            >
+              <Snowflake className="h-4 w-4" />
+            </button>
             <button
               onClick={toggleTheme}
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground hover:bg-muted md:hidden cursor-pointer"
