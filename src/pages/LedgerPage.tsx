@@ -7,6 +7,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   ChevronRight,
+  ChevronLeft,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
@@ -36,6 +37,8 @@ function parseLedgerDisplay(entry: LedgerEntry): { title: string; subtitle: stri
   };
 }
 
+const PAGE_SIZE = 10;
+
 export function LedgerPage({
   quickAction,
   onClearQuickAction,
@@ -62,6 +65,7 @@ export function LedgerPage({
   );
   const [groupFilter, setGroupFilter] = useState<'' | 'THU' | 'CHI'>('');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(!cachedLedger);
 
   const [showModal, setShowModal] = useState(false);
@@ -72,14 +76,24 @@ export function LedgerPage({
   const [reversing, setReversing] = useState<LedgerEntry | null>(null);
   const [reverseReason, setReverseReason] = useState('');
 
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
   const load = useCallback(async () => {
-    const isDefault = !groupFilter && !q.trim();
-    if (!isDefault || !getCached('ledger:default')) setLoading(true);
+    const isDefault = page === 1 && !groupFilter && !q.trim();
+    const pageCacheKey = `ledger:p${page}:${groupFilter}:${q.trim()}`;
+    const localHit = isDefault ? getCached<any>('ledger:default') : getCached<any>(pageCacheKey);
+    if (localHit) {
+      setEntries(localHit.entries);
+      setTotal(localHit.total);
+    } else {
+      setLoading(true);
+    }
     try {
       const params = new URLSearchParams();
       if (groupFilter) params.set('group', groupFilter);
       if (q.trim()) params.set('q', q.trim());
-      params.set('limit', '100');
+      params.set('limit', String(PAGE_SIZE));
+      params.set('offset', String((page - 1) * PAGE_SIZE));
 
       const [lRes, mRes] = await Promise.all([
         api.get(`/api/ledger?${params.toString()}`),
@@ -94,14 +108,14 @@ export function LedgerPage({
         netFundEquity: lRes.netFundEquity,
       });
       setMembers(mRes.members);
-      if (isDefault) setCached('ledger:default', lRes);
+      setCached(isDefault ? 'ledger:default' : pageCacheKey, lRes);
       setCached('members:public', mRes.members);
     } catch (e: any) {
-      if (!getCached('ledger:default')) toast(e.message || 'Lỗi tải sổ quỹ', 'error');
+      if (!localHit) toast(e.message || 'Lỗi tải sổ quỹ', 'error');
     } finally {
       setLoading(false);
     }
-  }, [groupFilter, q, toast]);
+  }, [page, groupFilter, q, toast]);
 
   useEffect(() => {
     load();
@@ -186,7 +200,15 @@ export function LedgerPage({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="relative sm:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm khoản thu, chi..." className="pl-9" />
+            <Input
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tìm khoản thu, chi..."
+              className="pl-9"
+            />
           </div>
           <div className="flex rounded-lg border border-border bg-muted/60 p-1">
             {[
@@ -196,7 +218,10 @@ export function LedgerPage({
             ].map((item) => (
               <button
                 key={item.id || 'all'}
-                onClick={() => setGroupFilter(item.id as '' | 'THU' | 'CHI')}
+                onClick={() => {
+                  setGroupFilter(item.id as '' | 'THU' | 'CHI');
+                  setPage(1);
+                }}
                 className={`flex-1 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   groupFilter === item.id ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
                 }`}
@@ -264,6 +289,31 @@ export function LedgerPage({
             );
           })}
         </Card>
+      )}
+
+      {/* Pagination (10 rows / page) */}
+      {total > PAGE_SIZE && (
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft className="h-4 w-4" /> Trước
+          </Button>
+          <span className="text-xs font-medium text-muted-foreground">
+            Trang <strong className="text-foreground">{page}</strong> / {totalPages}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          >
+            Sau <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
       )}
 
       {/* Detail Modal when tapping any ledger row */}

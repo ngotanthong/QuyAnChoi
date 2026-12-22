@@ -8,6 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+let inFlight = 0;
+const listeners = new Set<(busy: boolean) => void>();
+
+export function subscribeApiBusy(fn: (busy: boolean) => void): () => void {
+  listeners.add(fn);
+  fn(inFlight > 0);
+  return () => listeners.delete(fn);
+}
+
+function notifyBusy() {
+  const busy = inFlight > 0;
+  for (const fn of listeners) fn(busy);
+}
+
 export async function apiRequest<T = any>(
   url: string,
   options: RequestInit = {}
@@ -19,20 +33,28 @@ export async function apiRequest<T = any>(
     headers['Content-Type'] = 'application/json';
   }
 
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers,
-  });
+  inFlight += 1;
+  if (inFlight === 1) notifyBusy();
 
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : await res.text();
+  try {
+    const res = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers,
+    });
 
-  if (!res.ok) {
-    const message = typeof data === 'object' && data?.error ? data.error : `Lỗi kết nối (${res.status})`;
-    throw new ApiError(message, res.status, data);
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json() : await res.text();
+
+    if (!res.ok) {
+      const message = typeof data === 'object' && data?.error ? data.error : `Lỗi kết nối (${res.status})`;
+      throw new ApiError(message, res.status, data);
+    }
+    return data as T;
+  } finally {
+    inFlight = Math.max(0, inFlight - 1);
+    if (inFlight === 0) notifyBusy();
   }
-  return data as T;
 }
 
 export const api = {

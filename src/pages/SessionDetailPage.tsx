@@ -447,7 +447,7 @@ export function SessionDetailPage({
             <p className="text-sm font-medium text-foreground">Chế độ Nam x2 tiền cầu</p>
             <p className="text-xs text-muted-foreground">
               {session.shuttle_male_x2
-                ? 'Đang bật: Nam 2 phần, Nữ 1 phần (chỉ áp dụng cho tiền cầu). Tiền sân chia đều.'
+                ? 'Đang bật: Nam x2 tiền cầu.'
                 : 'Đang tắt: Tiền cầu chia đều theo số người đánh.'}
             </p>
           </div>

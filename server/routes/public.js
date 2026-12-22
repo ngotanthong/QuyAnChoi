@@ -289,6 +289,7 @@ export function createPublicRouter(db) {
         FROM members m
         LEFT JOIN ledger_entries l ON l.member_id = m.id
         LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+        WHERE m.is_active = 1
         GROUP BY m.id
         HAVING total_contributed > 0
         ORDER BY total_contributed DESC, m.name ASC
@@ -304,6 +305,7 @@ export function createPublicRouter(db) {
         FROM members m
         LEFT JOIN session_court_attendance a ON a.member_id = m.id AND a.present = 1
         LEFT JOIN sessions s ON s.id = a.session_id
+        WHERE m.is_active = 1
         GROUP BY m.id
         HAVING sessions_played > 0
         ORDER BY sessions_played DESC, m.name ASC

@@ -22,8 +22,8 @@ import { LedgerPage } from './pages/LedgerPage';
 import { StatsPage } from './pages/StatsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AdminAuthPage } from './pages/AdminAuthPage';
-import { api } from './api';
-import { setCached } from './cache';
+import { api, subscribeApiBusy } from './api';
+import { getCached, setCached } from './cache';
 
 type NavTab = 'dashboard' | 'sessions' | 'members' | 'ledger' | 'stats' | 'settings' | 'auth';
 
@@ -50,7 +50,10 @@ function AppShell() {
     memberId?: number;
     amount?: number;
   } | null>(null);
-  const [clubName, setClubName] = useState('Quỹ Cầu Lông');
+  const [clubName, setClubName] = useState(() => getCached<any>('overview')?.clubInfo?.name || 'Quỹ Cầu Lông');
+  const [apiBusy, setApiBusy] = useState(false);
+
+  useEffect(() => subscribeApiBusy(setApiBusy), []);
 
   useEffect(() => {
     let active = true;
@@ -62,7 +65,6 @@ function AppShell() {
       }),
       api.get('/api/sessions').then((res) => {
         setCached('sessions:ALL', res.sessions);
-        // Also warm up the top 3 most recent sessions in background
         const topIds: number[] = (res.sessions || []).slice(0, 3).map((s: any) => s.id);
         for (const sid of topIds) {
           api.get(`/api/sessions/${sid}`).then((sData) => setCached(`session:${sid}`, sData)).catch(() => {});
@@ -72,7 +74,7 @@ function AppShell() {
         setCached(isAdmin ? 'members:admin' : 'members:public', res.members);
         if (!isAdmin) setCached('members:public', res.members);
       }),
-      api.get('/api/ledger?limit=100').then((res) => setCached('ledger:default', res)),
+      api.get('/api/ledger?limit=10&offset=0').then((res) => setCached('ledger:default', res)),
       api.get('/api/stats?months=6').then((res) => setCached('stats', res)),
     ]);
     return () => {
@@ -194,6 +196,11 @@ function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top App Bar */}
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe">
+          {apiBusy && (
+            <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-0.5 overflow-hidden bg-primary/15">
+              <div className="h-full w-1/3 animate-[loading-slide_1s_ease-in-out_infinite] bg-primary" />
+            </div>
+          )}
           <div className="flex min-w-0 items-center gap-2.5">
             <img src="/icons/icon.svg" alt="Logo" className="h-8 w-8 rounded-lg md:hidden" />
             <div className="min-w-0">

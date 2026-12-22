@@ -186,6 +186,15 @@
   padding-top: env(safe-area-inset-top);
 }
 
+@keyframes loading-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
 /* Soft subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

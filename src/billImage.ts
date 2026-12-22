@@ -287,7 +287,7 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9ca3af';
   ctx.font = '500 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('Quỹ Cầu Lông · Minh bạch & Chính xác', width / 2, y);
+  ctx.fillText('Quỹ Cầu Lông của Đập hụt · ngotanthong ', width / 2, y);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {

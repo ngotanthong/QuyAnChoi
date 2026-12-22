@@ -358,13 +358,24 @@ function MemberDetailModal({
 }) {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
-  const [data, setData] = useState<{ member: Member; ledger: LedgerEntry[] } | null>(null);
+  const memberCacheKey = `member:${memberId}`;
+  const [data, setData] = useState<{ member: Member; ledger: LedgerEntry[] } | null>(() =>
+    getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey)
+  );
   const [copied, setCopied] = useState<string | null>(null);
   const [savingQr, setSavingQr] = useState(false);
 
   useEffect(() => {
-    api.get(`/api/members/${memberId}`).then(setData).catch(() => {});
-  }, [memberId]);
+    const cached = getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey);
+    if (cached) setData(cached);
+    api
+      .get<{ member: Member; ledger: LedgerEntry[] }>(`/api/members/${memberId}`)
+      .then((res) => {
+        setData(res);
+        setCached(memberCacheKey, res);
+      })
+      .catch(() => {});
+  }, [memberId, memberCacheKey]);
 
   if (!data) {
     return (
