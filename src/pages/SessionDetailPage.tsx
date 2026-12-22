@@ -1753,11 +1753,15 @@ function ExpenseModal({
         {payerType === 'MEMBER' && (
           <Field label="Người ứng tiền" hint="Không làm giảm tiền thực tế quỹ cho đến khi Admin hoàn tiền.">
             <Select value={payerMemberId} onChange={(e) => setPayerMemberId(e.target.value)} required>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.gender === 'MALE' ? 'Nam' : 'Nữ'})
-                </option>
-              ))}
+              {members.map((m) => {
+                const bal = m.current_balance ?? m.balance ?? 0;
+                return (
+                  <option key={m.id} value={m.id}>
+                    {m.name} - {bal > 0 ? '+' : ''}
+                    {bal.toLocaleString('vi-VN')}₫
+                  </option>
+                );
+              })}
             </Select>
           </Field>
         )}
@@ -1778,9 +1782,15 @@ function ExpenseModal({
             {allocationRule === 'SPECIFIC_MEMBER' && (
               <Field label="Thành viên chịu khoản này">
                 <Select value={targetMemberId} onChange={(e) => setTargetMemberId(e.target.value)} required>
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
-                  ))}
+                  {members.map((m) => {
+                    const bal = m.current_balance ?? m.balance ?? 0;
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {m.name} - {bal > 0 ? '+' : ''}
+                        {bal.toLocaleString('vi-VN')}₫
+                      </option>
+                    );
+                  })}
                 </Select>
               </Field>
             )}
@@ -1910,9 +1920,15 @@ function DrinkModal({
       <form onSubmit={submit} className="space-y-4">
         <Field label="Thành viên uống">
           <Select value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>{m.name}</option>
-            ))}
+            {members.map((m) => {
+              const bal = m.current_balance ?? m.balance ?? 0;
+              return (
+                <option key={m.id} value={m.id}>
+                  {m.name} - {bal > 0 ? '+' : ''}
+                  {bal.toLocaleString('vi-VN')}₫
+                </option>
+              );
+            })}
           </Select>
         </Field>
 
@@ -1987,9 +2003,15 @@ function DrinkModal({
             </div>
             {payerType === 'MEMBER' && (
               <Select value={payerMemberId} onChange={(e) => setPayerMemberId(e.target.value)}>
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
+                {members.map((m) => {
+                  const bal = m.current_balance ?? m.balance ?? 0;
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.name} - {bal > 0 ? '+' : ''}
+                      {bal.toLocaleString('vi-VN')}₫
+                    </option>
+                  );
+                })}
               </Select>
             )}
           </div>

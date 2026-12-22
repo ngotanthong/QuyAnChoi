@@ -588,12 +588,15 @@ function CreateLedgerModal({
           }
         >
           <Select value={memberId} onChange={(e) => setMemberId(e.target.value)}>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({(m.balance || 0) > 0 ? '+' : ''}
-                {(m.balance || 0).toLocaleString('vi-VN')}₫)
-              </option>
-            ))}
+            {members.map((m) => {
+              const bal = m.balance ?? m.current_balance ?? 0;
+              return (
+                <option key={m.id} value={m.id}>
+                  {m.name} - {bal > 0 ? '+' : ''}
+                  {bal.toLocaleString('vi-VN')}₫
+                </option>
+              );
+            })}
             <option value="">{kind === 'THU' ? 'Thu chung (không gắn TV)' : 'Chi chung từ quỹ'}</option>
           </Select>
         </Field>
