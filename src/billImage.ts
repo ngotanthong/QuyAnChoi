@@ -25,6 +25,10 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     .filter((m) => (m.current_balance ?? 0) < 0)
     .sort((a, b) => (a.current_balance ?? 0) - (b.current_balance ?? 0));
 
+  const creditors = members
+    .filter((m) => (m.current_balance ?? 0) > 0)
+    .sort((a, b) => (b.current_balance ?? 0) - (a.current_balance ?? 0));
+
   const width = 440;
   const scale = 2;
   const pad = 22;
@@ -32,12 +36,14 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   const expRows = expenses.length > 0 ? expenses.length : 1;
   const memberRows = billLines.length > 0 ? billLines.length : 1;
   const debtorSectionHeight = debtors.length > 0 ? 44 + debtors.length * 24 + 14 : 44;
+  const creditorSectionHeight = creditors.length > 0 ? 44 + creditors.length * 24 + 14 : 44;
 
   const height =
     96 + // header
     48 + expRows * 24 + 36 + // expenses section
     48 + memberRows * 30 + 16 + // members section
     debtorSectionHeight + // debtors section
+    creditorSectionHeight + // productive members (surplus) section
     44; // footer
 
   const canvas = document.createElement('canvas');
@@ -182,6 +188,37 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     y += 30;
   }
 
+  // Section 4: Productive Members (Positive Balance / Surplus)
+  y += 6;
+  drawDashedLine(y);
+  y += 14;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#059669';
+  ctx.font = '700 11px Inter, -apple-system, sans-serif';
+  ctx.fillText('THÀNH VIÊN NĂNG SUẤT', pad, y);
+  y += 22;
+
+  if (creditors.length === 0) {
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '500 12px Inter, -apple-system, sans-serif';
+    ctx.fillText('Chưa có', pad, y);
+    y += 24;
+  } else {
+    for (const c of creditors) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#111827';
+      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
+      ctx.fillText(c.name, pad, y);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#059669';
+      ctx.font = '700 12.5px "JetBrains Mono", monospace';
+      ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad, y);
+      y += 24;
+    }
+  }
+
   y += 6;
   drawDashedLine(y);
   y += 14;
@@ -209,6 +246,37 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
       ctx.fillStyle = '#dc2626';
       ctx.font = '700 12.5px "JetBrains Mono", monospace';
       ctx.fillText(formatVND(-(d.current_balance ?? 0)), width - pad, y);
+      y += 24;
+    }
+  }
+
+  // Section 4: Productive Members (Positive Balance / Surplus)
+  y += 6;
+  drawDashedLine(y);
+  y += 14;
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#059669';
+  ctx.font = '700 11px Inter, -apple-system, sans-serif';
+  ctx.fillText('THÀNH VIÊN NĂNG SUẤT', pad, y);
+  y += 22;
+
+  if (creditors.length === 0) {
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '500 12px Inter, -apple-system, sans-serif';
+    ctx.fillText('Chưa có', pad, y);
+    y += 24;
+  } else {
+    for (const c of creditors) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#111827';
+      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
+      ctx.fillText(c.name, pad, y);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#059669';
+      ctx.font = '700 12.5px "JetBrains Mono", monospace';
+      ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad, y);
       y += 24;
     }
   }

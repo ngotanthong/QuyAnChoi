@@ -1349,6 +1349,10 @@ function ShareSummaryCard({
     .filter((m) => (m.current_balance ?? 0) < 0)
     .sort((a, b) => (a.current_balance ?? 0) - (b.current_balance ?? 0));
 
+  const creditors = members
+    .filter((m) => (m.current_balance ?? 0) > 0)
+    .sort((a, b) => (b.current_balance ?? 0) - (a.current_balance ?? 0));
+
   const [exporting, setExporting] = useState(false);
 
   const copyImage = async () => {
@@ -1515,7 +1519,7 @@ function ShareSummaryCard({
           </div>
 
           {/* 3. Unpaid Members List */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 border-b border-dashed border-neutral-300 pb-3">
             <p className="text-[10px] font-bold uppercase tracking-wider text-red-600">
               Chưa thanh toán
             </p>
@@ -1528,6 +1532,27 @@ function ShareSummaryCard({
                     <span className="font-semibold text-neutral-900">{d.name}</span>
                     <span className="font-mono font-bold text-red-600">
                       {formatVND(-(d.current_balance ?? 0))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Productive Members (Surplus Balance) */}
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+              Thành viên năng suất
+            </p>
+            {creditors.length === 0 ? (
+              <p className="text-xs text-neutral-500">Chưa có</p>
+            ) : (
+              <div className="divide-y divide-neutral-100">
+                {creditors.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between py-1">
+                    <span className="font-semibold text-neutral-900">{c.name}</span>
+                    <span className="font-mono font-bold text-emerald-600">
+                      +{formatVND(c.current_balance ?? 0)}
                     </span>
                   </div>
                 ))}
