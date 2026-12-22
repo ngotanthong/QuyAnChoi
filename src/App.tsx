@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   CalendarDays,
@@ -13,17 +13,27 @@ import {
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { ToastProvider } from './components/ui';
-import { DashboardPage } from './pages/DashboardPage';
-import { SessionsPage } from './pages/SessionsPage';
-import { SessionDetailPage } from './pages/SessionDetailPage';
-import { MembersPage } from './pages/MembersPage';
-import { LedgerPage } from './pages/LedgerPage';
-import { StatsPage } from './pages/StatsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AdminAuthPage } from './pages/AdminAuthPage';
+import { Card, ToastProvider } from './components/ui';
 import { api, subscribeApiBusy } from './api';
 import { getCached, setCached } from './cache';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const SessionsPage = lazy(() => import('./pages/SessionsPage').then((m) => ({ default: m.SessionsPage })));
+const SessionDetailPage = lazy(() => import('./pages/SessionDetailPage').then((m) => ({ default: m.SessionDetailPage })));
+const MembersPage = lazy(() => import('./pages/MembersPage').then((m) => ({ default: m.MembersPage })));
+const LedgerPage = lazy(() => import('./pages/LedgerPage').then((m) => ({ default: m.LedgerPage })));
+const StatsPage = lazy(() => import('./pages/StatsPage').then((m) => ({ default: m.StatsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const AdminAuthPage = lazy(() => import('./pages/AdminAuthPage').then((m) => ({ default: m.AdminAuthPage })));
+
+function PageFallback() {
+  return (
+    <div className="space-y-3">
+      <Card className="h-24 animate-pulse bg-muted/50" />
+      <Card className="h-44 animate-pulse bg-muted/50" />
+    </div>
+  );
+}
 
 type NavTab = 'dashboard' | 'sessions' | 'members' | 'ledger' | 'stats' | 'settings' | 'auth';
 
@@ -248,68 +258,70 @@ function AppShell() {
 
         {/* Page body */}
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-8">
-          {activeTab === 'dashboard' && (
-            <DashboardPage
-              onNavigate={(t) => navigate(t as NavTab)}
-              onOpenSession={openSession}
-              onOpenMember={openMember}
-              onQuickAction={handleQuickAction}
-            />
-          )}
+          <Suspense fallback={<PageFallback />}>
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                onNavigate={(t) => navigate(t as NavTab)}
+                onOpenSession={openSession}
+                onOpenMember={openMember}
+                onQuickAction={handleQuickAction}
+              />
+            )}
 
-          {activeTab === 'sessions' && !selectedSessionId && (
-            <SessionsPage
-              onOpenSession={openSession}
-              openCreateTrigger={createSessionTrigger}
-              onClearTrigger={() => setCreateSessionTrigger(0)}
-            />
-          )}
+            {activeTab === 'sessions' && !selectedSessionId && (
+              <SessionsPage
+                onOpenSession={openSession}
+                openCreateTrigger={createSessionTrigger}
+                onClearTrigger={() => setCreateSessionTrigger(0)}
+              />
+            )}
 
-          {activeTab === 'sessions' && selectedSessionId && (
-            <SessionDetailPage
-              sessionId={selectedSessionId}
-              onBack={() => setSelectedSessionId(null)}
-              onOpenMember={openMember}
-            />
-          )}
+            {activeTab === 'sessions' && selectedSessionId && (
+              <SessionDetailPage
+                sessionId={selectedSessionId}
+                onBack={() => setSelectedSessionId(null)}
+                onOpenMember={openMember}
+              />
+            )}
 
-          {activeTab === 'members' && (
-            <MembersPage
-              externalMemberId={externalMemberId}
-              onClearExternalMember={() => setExternalMemberId(null)}
-              onQuickLedger={(type, memberId, amount) => {
-                setQuickLedger({ type, memberId, amount });
-                setActiveTab('ledger');
-              }}
-            />
-          )}
+            {activeTab === 'members' && (
+              <MembersPage
+                externalMemberId={externalMemberId}
+                onClearExternalMember={() => setExternalMemberId(null)}
+                onQuickLedger={(type, memberId, amount) => {
+                  setQuickLedger({ type, memberId, amount });
+                  setActiveTab('ledger');
+                }}
+              />
+            )}
 
-          {activeTab === 'ledger' && (
-            <LedgerPage
-              quickAction={quickLedger}
-              onClearQuickAction={() => setQuickLedger(null)}
-            />
-          )}
+            {activeTab === 'ledger' && (
+              <LedgerPage
+                quickAction={quickLedger}
+                onClearQuickAction={() => setQuickLedger(null)}
+              />
+            )}
 
-          {activeTab === 'stats' && <StatsPage />}
+            {activeTab === 'stats' && <StatsPage />}
 
-          {activeTab === 'settings' && isAdmin && (
-            <SettingsPage onLoggedOut={() => navigate('dashboard')} />
-          )}
+            {activeTab === 'settings' && isAdmin && (
+              <SettingsPage onLoggedOut={() => navigate('dashboard')} />
+            )}
 
-          {activeTab === 'settings' && !isAdmin && (
-            <AdminAuthPage
-              onSuccess={() => navigate('settings')}
-              onBack={() => navigate('dashboard')}
-            />
-          )}
+            {activeTab === 'settings' && !isAdmin && (
+              <AdminAuthPage
+                onSuccess={() => navigate('settings')}
+                onBack={() => navigate('dashboard')}
+              />
+            )}
 
-          {activeTab === 'auth' && (
-            <AdminAuthPage
-              onSuccess={() => navigate('dashboard')}
-              onBack={() => navigate('dashboard')}
-            />
-          )}
+            {activeTab === 'auth' && (
+              <AdminAuthPage
+                onSuccess={() => navigate('dashboard')}
+                onBack={() => navigate('dashboard')}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

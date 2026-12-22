@@ -735,6 +735,87 @@ export function createAdminRouter(db) {
     }
   });
 
+  // Batch fund contribution for multiple members atomically
+  router.post('/ledger/batch', async (req, res) => {
+    const batchSchema = z.object({
+      member_ids: z.array(z.number().int().positive()).min(1, 'Chọn ít nhất 1 thành viên').max(200),
+      amount: z.number().int().min(1, 'Số tiền phải lớn hơn 0').max(500_000_000),
+      payment_method: z.enum(['CASH', 'TRANSFER']).default('TRANSFER'),
+      description: z.string().trim().min(2, 'Vui lòng nhập diễn giải').max(300),
+      idempotency_key: z.string().trim().min(8).max(120).optional(),
+    });
+    const parsed = batchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu thu quỹ hàng loạt không hợp lệ.' });
+    }
+
+    const d = parsed.data;
+    const uniqueIds = [...new Set(d.member_ids)];
+
+    try {
+      const result = await withTransaction(db, async (tx) => {
+        const nowIso = new Date().toISOString();
+        const created = [];
+        let duplicates = 0;
+
+        for (const mId of uniqueIds) {
+          const member = await tx.get('SELECT id, name FROM members WHERE id = ?', mId);
+          if (!member) {
+            const err = new Error(`Không tìm thấy thành viên #${mId}.`);
+            err.status = 404;
+            throw err;
+          }
+
+          const { entry, duplicate } = await insertLedgerEntry(tx, {
+            entryType: 'FUND_CONTRIBUTION',
+            memberId: mId,
+            amount: d.amount,
+            fundCashDelta: d.amount,
+            memberBalanceDelta: d.amount,
+            paymentMethod: d.payment_method,
+            description: d.description,
+            idempotencyKey: d.idempotency_key ? `${d.idempotency_key}:m:${mId}` : null,
+            occurredAt: nowIso,
+            createdBy: req.admin.username,
+          });
+
+          if (duplicate) {
+            duplicates += 1;
+          } else {
+            created.push(entry);
+          }
+        }
+
+        if (created.length > 0) {
+          await writeAuditLog(tx, {
+            action: 'LEDGER_BATCH_CONTRIBUTION',
+            entityType: 'ledger_entry',
+            entityId: `${created.length}_members`,
+            actor: req.admin.username,
+            reason: d.description,
+            after: {
+              count: created.length,
+              amountPerMember: d.amount,
+              totalAmount: created.length * d.amount,
+              memberIds: uniqueIds,
+            },
+            ip: getClientIp(req),
+          });
+        }
+
+        return {
+          count: created.length,
+          totalAmount: created.length * d.amount,
+          duplicates,
+        };
+      });
+
+      res.status(result.count > 0 ? 201 : 200).json(result);
+    } catch (err) {
+      res.status(err.status || 400).json({ error: err.message });
+    }
+  });
+
   router.post('/ledger/:id/reverse', async (req, res) => {
     const id = Number(req.params.id);
     const reason = String(req.body?.reason || '').trim();

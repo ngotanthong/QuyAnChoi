@@ -8,12 +8,13 @@ import {
   ArrowUpRight,
   ChevronRight,
   ChevronLeft,
+  Users,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
 import type { LedgerEntry, LedgerEntryType, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { formatDateTime, genIdempotencyKey, LEDGER_TYPE_META } from '../format';
+import { formatDateTime, formatVND, genIdempotencyKey, LEDGER_TYPE_META } from '../format';
 import { Amount } from '../components/Amount';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, MoneyInput, Select, Textarea, useToast } from '../components/ui';
 
@@ -69,6 +70,7 @@ export function LedgerPage({
   const [loading, setLoading] = useState(!cachedLedger);
 
   const [showModal, setShowModal] = useState(false);
+  const [showBatchModal, setShowBatchModal] = useState(false);
   const [presetKind, setPresetKind] = useState<SimpleKind>('THU');
   const [presetMemberId, setPresetMemberId] = useState<number | undefined>();
   const [presetAmount, setPresetAmount] = useState<number | undefined>();
@@ -167,9 +169,9 @@ export function LedgerPage({
         </Card>
       </div>
 
-      {/* Simple Thu / Chi buttons for Admin */}
+      {/* Simple Thu / Chi / Batch buttons for Admin */}
       {isAdmin && (
-        <div className="grid grid-cols-2 gap-2.5 sm:flex">
+        <div className="grid grid-cols-3 gap-2 sm:flex">
           <Button
             variant="positive"
             onClick={() => {
@@ -178,8 +180,16 @@ export function LedgerPage({
               setPresetAmount(undefined);
               setShowModal(true);
             }}
+            className="px-2.5 text-xs sm:px-4 sm:text-sm"
           >
-            <ArrowDownLeft className="h-4 w-4" /> Ghi Thu
+            <ArrowDownLeft className="h-4 w-4 shrink-0" /> Ghi Thu
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setShowBatchModal(true)}
+            className="px-2.5 text-xs sm:px-4 sm:text-sm"
+          >
+            <Users className="h-4 w-4 shrink-0 text-primary" /> Thu hàng loạt
           </Button>
           <Button
             variant="destructive"
@@ -189,8 +199,9 @@ export function LedgerPage({
               setPresetAmount(undefined);
               setShowModal(true);
             }}
+            className="px-2.5 text-xs sm:px-4 sm:text-sm"
           >
-            <ArrowUpRight className="h-4 w-4" /> Ghi Chi
+            <ArrowUpRight className="h-4 w-4 shrink-0" /> Ghi Chi
           </Button>
         </div>
       )}
@@ -414,6 +425,16 @@ export function LedgerPage({
         presetAmount={presetAmount}
         onSaved={() => {
           setShowModal(false);
+          load();
+        }}
+      />
+
+      <BatchContributionModal
+        open={showBatchModal}
+        onClose={() => setShowBatchModal(false)}
+        members={members}
+        onSaved={() => {
+          setShowBatchModal(false);
           load();
         }}
       />
@@ -659,6 +680,179 @@ function CreateLedgerModal({
             disabled={saving}
           >
             {saving ? 'Đang lưu...' : kind === 'THU' ? 'Lưu khoản Thu' : 'Lưu khoản Chi'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function BatchContributionModal({
+  open,
+  onClose,
+  members,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  members: Member[];
+  onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const activeMembers = members.filter((m) => m.is_active === 1);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [amount, setAmount] = useState('200000');
+  const [paymentMethod, setPaymentMethod] = useState<'TRANSFER' | 'CASH'>('TRANSFER');
+  const [description, setDescription] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedIds(activeMembers.map((m) => m.id));
+    setAmount('200000');
+    setPaymentMethod('TRANSFER');
+    const now = new Date();
+    setDescription(`Nộp Quỹ tháng ${now.getMonth() + 1}/${now.getFullYear()}`);
+    setIdempotencyKey(genIdempotencyKey());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const toggleMember = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const intAmount = Math.round(Number(amount.replace(/[^\d]/g, '') || 0));
+  const totalAmount = selectedIds.length * intAmount;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedIds.length === 0) {
+      return toast('Chọn ít nhất 1 thành viên', 'error');
+    }
+    if (intAmount <= 0) {
+      return toast('Số tiền mỗi người phải lớn hơn 0', 'error');
+    }
+    setSaving(true);
+    toast(`Đang ghi thu quỹ cho ${selectedIds.length} thành viên...`, 'info');
+    try {
+      const res = await api.post<{ count: number; totalAmount: number }>('/api/admin/ledger/batch', {
+        member_ids: selectedIds,
+        amount: intAmount,
+        payment_method: paymentMethod,
+        description: description.trim() || 'Nộp Quỹ',
+        idempotency_key: idempotencyKey,
+      });
+      invalidateCache();
+      toast(`Đã thu quỹ cho ${res.count} người (${formatVND(res.totalAmount)})`, 'success');
+      onSaved();
+    } catch (err: any) {
+      toast(err.message || 'Không ghi nhận được thu quỹ hàng loạt', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Thu quỹ hàng loạt">
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Số tiền mỗi người (VNĐ)">
+            <MoneyInput
+              value={amount}
+              onValueChange={setAmount}
+              className="text-base font-semibold"
+              placeholder="200.000"
+              required
+            />
+          </Field>
+          <Field label="Hình thức">
+            <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as any)}>
+              <option value="TRANSFER">Chuyển khoản</option>
+              <option value="CASH">Tiền mặt</option>
+            </Select>
+          </Field>
+        </div>
+
+        <Field label="Diễn giải">
+          <Input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            required
+            placeholder="VD: Nộp Quỹ tháng 12"
+          />
+        </Field>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="text-xs font-medium text-foreground">
+              Chọn thành viên ({selectedIds.length}/{activeMembers.length})
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedIds(activeMembers.map((m) => m.id))}
+                className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium hover:bg-muted cursor-pointer"
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(activeMembers.filter((m) => (m.balance || 0) < 0).map((m) => m.id))}
+                className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-negative hover:bg-muted cursor-pointer"
+              >
+                Người nợ
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                Bỏ chọn
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-52 overflow-y-auto divide-y divide-border rounded-xl border border-border">
+            {activeMembers.map((m) => {
+              const checked = selectedIds.includes(m.id);
+              const bal = m.balance || 0;
+              return (
+                <label
+                  key={m.id}
+                  className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-sm ${
+                    checked ? 'bg-accent/25' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleMember(m.id)}
+                      className="h-4 w-4 shrink-0 rounded accent-primary"
+                    />
+                    <span className="truncate font-medium text-foreground">{m.name}</span>
+                  </div>
+                  <Amount value={bal} signed colored className="shrink-0 text-xs font-semibold" />
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl border border-positive/30 bg-positive-soft/50 px-3.5 py-2.5 text-xs">
+          <span className="font-medium text-foreground">Tổng thu ({selectedIds.length} người)</span>
+          <Amount value={totalAmount} className="text-base font-bold text-positive" />
+        </div>
+
+        <div className="flex gap-2 pt-1">
+          <Button type="button" variant="outline" className="flex-1" onClick={onClose}>
+            Hủy
+          </Button>
+          <Button type="submit" variant="positive" className="flex-1" disabled={saving || selectedIds.length === 0}>
+            {saving ? 'Đang lưu...' : `Thu ${selectedIds.length} người`}
           </Button>
         </div>
       </form>
