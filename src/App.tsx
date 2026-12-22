@@ -316,7 +316,11 @@ function AppShell() {
 
         {/* Page body */}
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-4 pb-24 md:px-6 md:py-6 md:pb-8">
-          <Suspense fallback={<PageFallback />}>
+          <div
+            key={`${activeTab}:${selectedSessionId ?? ''}`}
+            className="animate-[page-enter_0.18s_cubic-bezier(0.16,1,0.3,1)]"
+          >
+            <Suspense fallback={<PageFallback />}>
             {activeTab === 'dashboard' && (
               <DashboardPage
                 onNavigate={(t) => navigate(t as NavTab)}
@@ -379,7 +383,8 @@ function AppShell() {
                 onBack={() => navigate('dashboard')}
               />
             )}
-          </Suspense>
+            </Suspense>
+          </div>
         </main>
       </div>
 
@@ -394,11 +399,11 @@ function AppShell() {
             <button
               key={item.id}
               onClick={() => navigate(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-all duration-150 active:scale-95 cursor-pointer ${
                 active ? 'text-primary' : 'text-muted-foreground'
               }`}
             >
-              <span className={`flex h-7 w-11 items-center justify-center rounded-full ${active ? 'bg-accent' : ''}`}>
+              <span className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors duration-150 ${active ? 'bg-accent' : ''}`}>
                 {item.icon}
               </span>
               <span className="truncate">{item.label}</span>

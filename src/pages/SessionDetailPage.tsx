@@ -597,7 +597,7 @@ export function SessionDetailPage({
 
               {/* Single-line compact guest controls (hidden by default until toggled) */}
               {present && (isGuestOpen || gUnspec > 0) && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 animate-[expand-in_0.16s_ease-out]">
                   <div className="flex items-center gap-1">
                     <span className="text-xs font-medium text-foreground">Nam</span>
                     {canEdit && (
@@ -794,7 +794,7 @@ export function SessionDetailPage({
               </div>
 
               {present && isGuestOpen && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 animate-[expand-in_0.16s_ease-out]">
                   <span className="text-xs font-medium text-foreground">Khách ăn đi cùng</span>
                   <div className="flex items-center gap-1">
                     {canEdit && (

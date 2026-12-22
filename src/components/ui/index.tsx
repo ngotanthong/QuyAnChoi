@@ -15,7 +15,7 @@ export function Button({
   ...props
 }: ButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors select-none cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+    'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-all duration-150 active:scale-[0.97] select-none cursor-pointer disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
   const variants: Record<string, string> = {
     primary: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs',
     secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
@@ -41,7 +41,9 @@ export function Button({
 export function Card({ className = '', children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={`rounded-xl border border-border bg-card text-card-foreground shadow-[0_1px_3px_0px_hsl(0_0%_0%/0.05)] ${className}`}
+      className={`rounded-xl border border-border bg-card text-card-foreground shadow-[0_1px_3px_0px_hsl(0_0%_0%/0.05)] transition-all duration-150 ${
+        props.onClick ? 'active:scale-[0.99]' : ''
+      } ${className}`}
       {...props}
     >
       {children}
@@ -191,7 +193,7 @@ export function Modal({
   if (!open) return null;
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center bg-black/50 ${
+      className={`fixed inset-0 z-50 flex justify-center bg-black/50 backdrop-blur-[2px] animate-[modal-backdrop-in_0.16s_ease-out] ${
         fullScreenOnMobile ? 'items-stretch p-0 sm:items-center sm:p-4' : 'items-end p-0 sm:items-center sm:p-4'
       }`}
       onClick={onClose}
@@ -199,7 +201,7 @@ export function Modal({
       aria-modal="true"
     >
       <div
-        className={`flex w-full ${maxWidth} flex-col overflow-hidden border-border bg-card shadow-xl ${
+        className={`flex w-full ${maxWidth} flex-col overflow-hidden border-border bg-card shadow-xl animate-[modal-sheet-in_0.22s_cubic-bezier(0.16,1,0.3,1)] ${
           fullScreenOnMobile
             ? 'h-[100dvh] rounded-none border-0 sm:h-auto sm:max-h-[90dvh] sm:rounded-2xl sm:border'
             : 'max-h-[90dvh] rounded-t-2xl border sm:rounded-2xl'
@@ -301,7 +303,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {items.map((item) => (
           <div
             key={item.id}
-            className={`pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg ${
+            className={`pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg animate-[toast-in_0.22s_cubic-bezier(0.16,1,0.3,1)] ${
               item.type === 'success'
                 ? 'border-positive/30 bg-card text-foreground'
                 : item.type === 'error'
