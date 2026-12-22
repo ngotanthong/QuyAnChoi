@@ -335,5 +335,148 @@ export function createPublicRouter(db) {
     });
   });
 
+  // Weekly / Monthly activity & member status summary
+  router.get('/stats/activity-summary', async (req, res) => {
+    const period = req.query.period === 'week' ? 'week' : 'month';
+    const offset = Math.min(0, Math.max(-36, Number(req.query.offset || 0) || 0));
+
+    // Use UTC+7 (Vietnam) date as reference
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const toISO = (d) => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+
+    let startDate;
+    let endDate;
+    let label;
+
+    if (period === 'week') {
+      const day = vnNow.getUTCDay(); // 0=Sun..6=Sat
+      const diffToMonday = day === 0 ? -6 : 1 - day;
+      const monday = new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate() + diffToMonday + offset * 7));
+      const sunday = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + 6));
+      startDate = toISO(monday);
+      endDate = toISO(sunday);
+      const fmt = (d) => `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}`;
+      label = offset === 0 ? `Tuần này (${fmt(monday)} – ${fmt(sunday)})` : offset === -1 ? `Tuần trước (${fmt(monday)} – ${fmt(sunday)})` : `Tuần ${fmt(monday)} – ${fmt(sunday)}`;
+    } else {
+      const first = new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth() + offset, 1));
+      const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+      startDate = toISO(first);
+      endDate = toISO(last);
+      label = `Tháng ${pad2(first.getUTCMonth() + 1)}/${first.getUTCFullYear()}`;
+    }
+
+    const [sessionTotals, memberRows] = await Promise.all([
+      db.get(
+        `SELECT
+           COUNT(DISTINCT s.id) AS sessions_count,
+           COALESCE((
+             SELECT SUM(e.amount)
+             FROM session_expenses e
+             JOIN sessions ss ON ss.id = e.session_id
+             WHERE ss.status = 'SETTLED' AND ss.is_deleted = 0 AND ss.play_date >= ? AND ss.play_date <= ?
+           ), 0) AS total_expense,
+           COALESCE((
+             SELECT SUM(1 + a.guest_male_count + a.guest_female_count + a.guest_unspecified_count)
+             FROM session_court_attendance a
+             JOIN sessions ss ON ss.id = a.session_id
+             WHERE a.present = 1 AND ss.status = 'SETTLED' AND ss.is_deleted = 0 AND ss.play_date >= ? AND ss.play_date <= ?
+           ), 0) AS total_players
+         FROM sessions s
+         WHERE s.status = 'SETTLED' AND s.is_deleted = 0 AND s.play_date >= ? AND s.play_date <= ?`,
+        startDate, endDate,
+        startDate, endDate,
+        startDate, endDate
+      ),
+      db.all(
+        `SELECT
+           m.id,
+           m.name,
+           m.avatar_color,
+           m.gender,
+           COALESCE((
+             SELECT COUNT(DISTINCT a.session_id)
+             FROM session_court_attendance a
+             JOIN sessions s ON s.id = a.session_id
+             WHERE a.member_id = m.id AND a.present = 1
+               AND s.status = 'SETTLED' AND s.is_deleted = 0
+               AND s.play_date >= ? AND s.play_date <= ?
+           ), 0) AS sessions_played,
+           COALESCE((
+             SELECT SUM(a.guest_male_count + a.guest_female_count + a.guest_unspecified_count)
+             FROM session_court_attendance a
+             JOIN sessions s ON s.id = a.session_id
+             WHERE a.member_id = m.id AND a.present = 1
+               AND s.status = 'SETTLED' AND s.is_deleted = 0
+               AND s.play_date >= ? AND s.play_date <= ?
+           ), 0) AS guests_brought,
+           COALESCE((
+             SELECT SUM(sl.total_charge)
+             FROM session_settlement_lines sl
+             JOIN session_settlements st ON st.id = sl.settlement_id
+             JOIN sessions s ON s.id = sl.session_id
+             WHERE sl.member_id = m.id
+               AND s.status = 'SETTLED' AND s.is_deleted = 0
+               AND st.version = s.settlement_version
+               AND s.play_date >= ? AND s.play_date <= ?
+           ), 0) AS period_charge,
+           COALESCE((
+             SELECT SUM(
+               CASE
+                 WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+                 WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+                 ELSE 0
+               END
+             )
+             FROM ledger_entries l
+             LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+             WHERE l.member_id = m.id
+               AND substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?
+           ), 0) AS period_contributed,
+           COALESCE((
+             SELECT SUM(l.member_balance_delta)
+             FROM ledger_entries l
+             WHERE l.member_id = m.id
+           ), 0) AS current_balance
+         FROM members m
+         WHERE m.is_active = 1
+         ORDER BY sessions_played DESC, period_charge DESC, m.name ASC`,
+        startDate, endDate,
+        startDate, endDate,
+        startDate, endDate,
+        startDate, endDate
+      ),
+    ]);
+
+    const members = memberRows.map((m) => ({
+      id: Number(m.id),
+      name: m.name,
+      avatar_color: m.avatar_color,
+      gender: m.gender,
+      sessionsPlayed: Number(m.sessions_played || 0),
+      guestsBrought: Number(m.guests_brought || 0),
+      periodCharge: Number(m.period_charge || 0),
+      periodContributed: Number(m.period_contributed || 0),
+      currentBalance: Number(m.current_balance || 0),
+    }));
+
+    const totalContributed = members.reduce((s, m) => s + m.periodContributed, 0);
+
+    res.json({
+      period,
+      offset,
+      label,
+      startDate,
+      endDate,
+      totals: {
+        sessionsCount: Number(sessionTotals?.sessions_count || 0),
+        totalPlayers: Number(sessionTotals?.total_players || 0),
+        totalExpense: Number(sessionTotals?.total_expense || 0),
+        totalContributed,
+      },
+      members,
+    });
+  });
+
   return router;
 }

@@ -12,7 +12,7 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Crown } from 'lucide-react';
+import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
 import { CATEGORY_META, formatShortVND, formatVND } from '../format';
@@ -42,6 +42,31 @@ interface StatsData {
   };
 }
 
+interface ActivitySummaryData {
+  period: 'week' | 'month';
+  offset: number;
+  label: string;
+  startDate: string;
+  endDate: string;
+  totals: {
+    sessionsCount: number;
+    totalPlayers: number;
+    totalExpense: number;
+    totalContributed: number;
+  };
+  members: Array<{
+    id: number;
+    name: string;
+    avatar_color: string;
+    gender: 'MALE' | 'FEMALE';
+    sessionsPlayed: number;
+    guestsBrought: number;
+    periodCharge: number;
+    periodContributed: number;
+    currentBalance: number;
+  }>;
+}
+
 const CHART_COLORS: Record<ExpenseCategory, string> = {
   COURT: '#2563eb',
   SHUTTLE: '#d97706',
@@ -55,6 +80,13 @@ export function StatsPage() {
   const [data, setData] = useState<StatsData | null>(cached);
   const [loading, setLoading] = useState(!cached);
 
+  const [period, setPeriod] = useState<'month' | 'week'>('month');
+  const [offset, setOffset] = useState(0);
+  const summaryKey = `stats:summary:${period}:${offset}`;
+  const [summary, setSummary] = useState<ActivitySummaryData | null>(() =>
+    getCached<ActivitySummaryData>(summaryKey)
+  );
+
   useEffect(() => {
     if (!getCached('stats')) setLoading(true);
     api
@@ -66,6 +98,19 @@ export function StatsPage() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    const key = `stats:summary:${period}:${offset}`;
+    const hit = getCached<ActivitySummaryData>(key);
+    if (hit) setSummary(hit);
+    api
+      .get<ActivitySummaryData>(`/api/stats/activity-summary?period=${period}&offset=${offset}`)
+      .then((res) => {
+        setCached(key, res);
+        setSummary(res);
+      })
+      .catch(() => {});
+  }, [period, offset]);
 
   if (loading) {
     return (
@@ -118,6 +163,143 @@ export function StatsPage() {
           </div>
         </Card>
       </div>
+
+      {/* Weekly / Monthly Activity & Member Status Summary */}
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <CalendarRange className="h-4 w-4 text-primary" /> Tóm tắt hoạt động thành viên
+          </h2>
+
+          <div className="flex rounded-lg border border-border bg-muted/60 p-0.5">
+            {[
+              { id: 'month', label: 'Theo tháng' },
+              { id: 'week', label: 'Theo tuần' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => {
+                  setPeriod(t.id as 'month' | 'week');
+                  setOffset(0);
+                }}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                  period === t.id ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Period Navigator */}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-2 py-1.5">
+          <button
+            onClick={() => setOffset((o) => Math.max(-36, o - 1))}
+            className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-card text-foreground cursor-pointer"
+            aria-label="Kỳ trước"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span className="text-xs font-semibold text-foreground sm:text-sm">
+            {summary?.label || 'Đang tải...'}
+          </span>
+          <button
+            disabled={offset >= 0}
+            onClick={() => setOffset((o) => Math.min(0, o + 1))}
+            className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-card text-foreground disabled:opacity-30 cursor-pointer"
+            aria-label="Kỳ sau"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        {summary && (
+          <>
+            {/* 4 compact period KPIs */}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-lg bg-muted/40 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Số buổi</p>
+                <p className="font-mono text-sm font-bold text-foreground">{summary.totals.sessionsCount} buổi</p>
+              </div>
+              <div className="rounded-lg bg-muted/40 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Lượt đánh</p>
+                <p className="font-mono text-sm font-bold text-primary">{summary.totals.totalPlayers} lượt</p>
+              </div>
+              <div className="rounded-lg bg-muted/40 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Tổng chi</p>
+                <Amount value={summary.totals.totalExpense} className="text-sm font-bold text-foreground" />
+              </div>
+              <div className="rounded-lg bg-muted/40 px-3 py-2">
+                <p className="text-[11px] text-muted-foreground">Đã đóng trong kỳ</p>
+                <Amount value={summary.totals.totalContributed} className="text-sm font-bold text-positive" />
+              </div>
+            </div>
+
+            {/* Member activity table */}
+            {summary.members.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">Chưa có thành viên hoạt động.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full min-w-[460px] text-left text-xs">
+                  <thead className="border-b border-border bg-muted/50 text-[11px] text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Thành viên</th>
+                      <th className="px-2 py-2 text-center font-medium">Số buổi</th>
+                      <th className="px-2 py-2 text-right font-medium">Phát sinh</th>
+                      <th className="px-2 py-2 text-right font-medium">Đã đóng</th>
+                      <th className="px-3 py-2 text-right font-medium">Số dư hiện tại</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {summary.members.map((m) => (
+                      <tr key={m.id} className="hover:bg-muted/20">
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-foreground">{m.name}</p>
+                              {m.guestsBrought > 0 && (
+                                <p className="text-[10px] text-muted-foreground">Dẫn {m.guestsBrought} khách</p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 text-center font-mono font-semibold text-foreground">
+                          {m.sessionsPlayed > 0 ? m.sessionsPlayed : <span className="text-muted-foreground">0</span>}
+                        </td>
+                        <td className="px-2 py-2.5 text-right">
+                          {m.periodCharge > 0 ? (
+                            <Amount value={m.periodCharge} className="font-medium text-foreground" />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2.5 text-right">
+                          {m.periodContributed > 0 ? (
+                            <Amount value={m.periodContributed} className="font-medium text-positive" />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold">
+                          {m.currentBalance < 0 ? (
+                            <span className="text-negative font-mono">Nợ {formatVND(-m.currentBalance)}</span>
+                          ) : m.currentBalance > 0 ? (
+                            <span className="text-positive font-mono">Dư +{formatVND(m.currentBalance)}</span>
+                          ) : (
+                            <span className="text-muted-foreground">Đủ</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </Card>
 
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-3">

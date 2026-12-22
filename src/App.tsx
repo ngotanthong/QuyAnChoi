@@ -76,6 +76,9 @@ function AppShell() {
       }),
       api.get('/api/ledger?limit=10&offset=0').then((res) => setCached('ledger:default', res)),
       api.get('/api/stats?months=6').then((res) => setCached('stats', res)),
+      api.get('/api/stats/activity-summary?period=month&offset=0').then((res) =>
+        setCached('stats:summary:month:0', res)
+      ),
     ]);
     return () => {
       active = false;
