@@ -546,31 +546,34 @@ export function SessionDetailPage({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={() => updateCourt(m.id, { present: !present })}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
-                >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <input
                     type="checkbox"
                     checked={present}
-                    readOnly
-                    className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
+                    disabled={!canEdit}
+                    onChange={() => canEdit && updateCourt(m.id, { present: !present })}
+                    className="h-5 w-5 shrink-0 rounded accent-primary cursor-pointer disabled:cursor-default"
                   />
-                  <Avatar name={m.name} color={m.avatar_color} size="sm" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <span>{m.gender === 'MALE' ? 'Nam' : 'Nữ'}</span>
-                      {present && Boolean(session.shuttle_male_x2) && (
-                        <span className="text-primary font-medium">
-                          · {(m.gender === 'MALE' ? 2 : 1) + gMale * 2 + gFemale + gUnspec} phần
-                        </span>
-                      )}
+                  <button
+                    type="button"
+                    disabled={!canEdit || present}
+                    onClick={() => updateCourt(m.id, { present: true })}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
+                  >
+                    <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <span>{m.gender === 'MALE' ? 'Nam' : 'Nữ'}</span>
+                        {present && Boolean(session.shuttle_male_x2) && (
+                          <span className="text-primary font-medium">
+                            · {(m.gender === 'MALE' ? 2 : 1) + gMale * 2 + gFemale + gUnspec} phần
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                </div>
 
                 {present && (
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -749,26 +752,29 @@ export function SessionDetailPage({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={() => updateFood(m.id, { present: !present })}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
-                >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <input
                     type="checkbox"
                     checked={present}
-                    readOnly
-                    className="h-5 w-5 shrink-0 rounded accent-primary pointer-events-none"
+                    disabled={!canEdit}
+                    onChange={() => canEdit && updateFood(m.id, { present: !present })}
+                    className="h-5 w-5 shrink-0 rounded accent-primary cursor-pointer disabled:cursor-default"
                   />
-                  <Avatar name={m.name} color={m.avatar_color} size="sm" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
-                    </p>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit || present}
+                    onClick={() => updateFood(m.id, { present: true })}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
+                  >
+                    <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
+                      </p>
+                    </div>
+                  </button>
+                </div>
 
                 {present && (
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -2047,6 +2053,8 @@ function AdjustSessionModal({
 }) {
   const { toast } = useToast();
   const [adjTab, setAdjTab] = useState<'expenses' | 'court' | 'food'>('expenses');
+  const [adjExpandedCourt, setAdjExpandedCourt] = useState<Record<number, boolean>>({});
+  const [adjExpandedFood, setAdjExpandedFood] = useState<Record<number, boolean>>({});
   const [reason, setReason] = useState('');
   const [maleX2, setMaleX2] = useState(Boolean(data.session.shuttle_male_x2));
   const [courtState, setCourtState] = useState<
@@ -2090,6 +2098,8 @@ function AdjustSessionModal({
   useEffect(() => {
     if (!open) return;
     setAdjTab('expenses');
+    setAdjExpandedCourt({});
+    setAdjExpandedFood({});
     setReason('');
     setMaleX2(Boolean(data.session.shuttle_male_x2));
 
@@ -2365,115 +2375,306 @@ function AdjustSessionModal({
           </div>
         )}
 
-        {adjTab === 'court' && (
-          <div className="space-y-2">
-            {activeMembers.map((m) => {
-              const cur = courtState[m.id] || { present: false, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 };
-              const toggle = () =>
-                setCourtState((prev) => ({
-                  ...prev,
-                  [m.id]: cur.present
-                    ? { present: false, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 }
-                    : { ...cur, present: true },
-                }));
-              return (
-                <div
-                  key={m.id}
-                  className={`rounded-xl border p-2.5 ${cur.present ? 'border-primary/40 bg-accent/25' : 'border-border bg-card'}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button type="button" onClick={toggle} className="flex flex-1 items-center gap-2.5 text-left cursor-pointer">
-                      <input type="checkbox" checked={cur.present} readOnly className="h-5 w-5 rounded accent-primary pointer-events-none" />
-                      <span className="text-sm font-medium text-foreground">{m.name}</span>
-                    </button>
-                    {cur.present && (
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="text-muted-foreground">Khách N:</span>
-                        <button
-                          type="button"
-                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_male_count: Math.max(0, cur.guest_male_count - 1) } }))}
-                          className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="w-4 text-center font-mono font-bold">{cur.guest_male_count}</span>
-                        <button
-                          type="button"
-                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_male_count: cur.guest_male_count + 1 } }))}
-                          className="flex h-7 w-7 items-center justify-center rounded bg-primary/10 text-primary cursor-pointer"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                        <span className="text-muted-foreground ml-1">Nữ:</span>
-                        <button
-                          type="button"
-                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_female_count: Math.max(0, cur.guest_female_count - 1) } }))}
-                          className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="w-4 text-center font-mono font-bold">{cur.guest_female_count}</span>
-                        <button
-                          type="button"
-                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_female_count: cur.guest_female_count + 1 } }))}
-                          className="flex h-7 w-7 items-center justify-center rounded bg-primary/10 text-primary cursor-pointer"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {adjTab === 'court' && (() => {
+          const checkedCourt = activeMembers.filter((m) => Boolean(courtState[m.id]?.present));
+          const uncheckedCourt = activeMembers.filter((m) => !courtState[m.id]?.present);
 
-        {adjTab === 'food' && (
-          <div className="space-y-2">
-            {activeMembers.map((m) => {
-              const cur = foodState[m.id] || { present: false, guest_count: 0 };
-              const toggle = () =>
-                setFoodState((prev) => ({
-                  ...prev,
-                  [m.id]: cur.present ? { present: false, guest_count: 0 } : { present: true, guest_count: 0 },
-                }));
-              return (
-                <div
-                  key={m.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${
-                    cur.present ? 'border-positive/40 bg-positive-soft/60' : 'border-border bg-card'
-                  }`}
-                >
-                  <button type="button" onClick={toggle} className="flex flex-1 items-center gap-2.5 text-left cursor-pointer">
-                    <input type="checkbox" checked={cur.present} readOnly className="h-5 w-5 rounded accent-primary pointer-events-none" />
-                    <span className="text-sm font-medium text-foreground">{m.name}</span>
-                  </button>
+          const renderAdjCourt = (m: Member) => {
+            const cur = courtState[m.id] || {
+              present: false,
+              guest_male_count: 0,
+              guest_female_count: 0,
+              guest_unspecified_count: 0,
+            };
+            const totalGuests = cur.guest_male_count + cur.guest_female_count + cur.guest_unspecified_count;
+            const headCount = cur.present ? 1 + totalGuests : 0;
+            const isGuestOpen = Boolean(adjExpandedCourt[m.id]);
+
+            const setPresent = (val: boolean) =>
+              setCourtState((prev) => ({
+                ...prev,
+                [m.id]: val
+                  ? { ...cur, present: true }
+                  : { present: false, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 },
+              }));
+
+            return (
+              <div
+                key={m.id}
+                className={`rounded-xl border p-3 transition-colors ${
+                  cur.present ? 'border-primary/35 bg-accent/25' : 'border-border bg-card'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={cur.present}
+                      onChange={() => setPresent(!cur.present)}
+                      className="h-5 w-5 shrink-0 rounded accent-primary cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      disabled={cur.present}
+                      onClick={() => setPresent(true)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
+                    >
+                      <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>{m.gender === 'MALE' ? 'Nam' : 'Nữ'}</span>
+                          {cur.present && maleX2 && (
+                            <span className="text-primary font-medium">
+                              · {(m.gender === 'MALE' ? 2 : 1) + cur.guest_male_count * 2 + cur.guest_female_count + cur.guest_unspecified_count} phần
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
                   {cur.present && (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span className="text-muted-foreground">Khách:</span>
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setFoodState((p) => ({ ...p, [m.id]: { ...cur, guest_count: Math.max(0, cur.guest_count - 1) } }))}
-                        className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
+                        onClick={() => setAdjExpandedCourt((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium cursor-pointer ${
+                          isGuestOpen || totalGuests > 0
+                            ? 'border-primary/40 bg-primary/10 text-primary'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                        }`}
                       >
-                        <Minus className="h-3 w-3" />
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>{totalGuests > 0 ? `+${totalGuests}` : 'Khách'}</span>
                       </button>
-                      <span className="w-4 text-center font-mono font-bold">{cur.guest_count}</span>
-                      <button
-                        type="button"
-                        onClick={() => setFoodState((p) => ({ ...p, [m.id]: { ...cur, guest_count: cur.guest_count + 1 } }))}
-                        className="flex h-7 w-7 items-center justify-center rounded bg-positive/15 text-positive cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
+                      <Badge tone="primary">{headCount}ng</Badge>
                     </div>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        )}
+
+                {cur.present && (isGuestOpen || cur.guest_unspecified_count > 0) && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 animate-[expand-in_0.16s_ease-out]">
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-medium text-foreground">Nam</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCourtState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_male_count: Math.max(0, cur.guest_male_count - 1) },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="w-5 text-center font-mono text-sm font-semibold">{cur.guest_male_count}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCourtState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_male_count: cur.guest_male_count + 1 },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-medium text-foreground">Nữ</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCourtState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_female_count: Math.max(0, cur.guest_female_count - 1) },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="w-5 text-center font-mono text-sm font-semibold">{cur.guest_female_count}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCourtState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_female_count: cur.guest_female_count + 1 },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          };
+
+          return (
+            <div className="space-y-4">
+              {checkedCourt.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                    Đã điểm danh ({checkedCourt.length})
+                  </p>
+                  {checkedCourt.map(renderAdjCourt)}
+                </div>
+              )}
+              {uncheckedCourt.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Chưa điểm danh ({uncheckedCourt.length})
+                  </p>
+                  {uncheckedCourt.map(renderAdjCourt)}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {adjTab === 'food' && (() => {
+          const checkedFood = activeMembers.filter((m) => Boolean(foodState[m.id]?.present));
+          const playedNotFood = activeMembers.filter(
+            (m) => !foodState[m.id]?.present && Boolean(courtState[m.id]?.present)
+          );
+          const othersNotFood = activeMembers.filter(
+            (m) => !foodState[m.id]?.present && !courtState[m.id]?.present
+          );
+
+          const renderAdjFood = (m: Member) => {
+            const cur = foodState[m.id] || { present: false, guest_count: 0 };
+            const played = Boolean(courtState[m.id]?.present);
+            const isGuestOpen = Boolean(adjExpandedFood[m.id]);
+
+            const setPresent = (val: boolean) =>
+              setFoodState((prev) => ({
+                ...prev,
+                [m.id]: val ? { ...cur, present: true } : { present: false, guest_count: 0 },
+              }));
+
+            return (
+              <div
+                key={m.id}
+                className={`rounded-xl border p-3 transition-colors ${
+                  cur.present ? 'border-positive/35 bg-positive-soft/60' : 'border-border bg-card'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={cur.present}
+                      onChange={() => setPresent(!cur.present)}
+                      className="h-5 w-5 shrink-0 rounded accent-primary cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      disabled={cur.present}
+                      onClick={() => setPresent(true)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default cursor-pointer"
+                    >
+                      <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">{m.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {played ? 'Có đánh cầu' : 'Chỉ đi ăn'}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  {cur.present && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAdjExpandedFood((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium cursor-pointer ${
+                          isGuestOpen || cur.guest_count > 0
+                            ? 'border-positive/40 bg-positive/10 text-positive'
+                            : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        <span>{cur.guest_count > 0 ? `+${cur.guest_count}` : 'Khách'}</span>
+                      </button>
+                      <Badge tone="positive">{1 + cur.guest_count}ng</Badge>
+                    </div>
+                  )}
+                </div>
+
+                {cur.present && isGuestOpen && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 animate-[expand-in_0.16s_ease-out]">
+                    <span className="text-xs font-medium text-foreground">Khách ăn đi cùng</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFoodState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_count: Math.max(0, cur.guest_count - 1) },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary text-foreground hover:bg-border cursor-pointer"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="w-6 text-center font-mono text-sm font-semibold">{cur.guest_count}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFoodState((p) => ({
+                            ...p,
+                            [m.id]: { ...cur, guest_count: cur.guest_count + 1 },
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-md bg-positive/15 text-positive cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          };
+
+          return (
+            <div className="space-y-4">
+              {checkedFood.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-positive">
+                    Đã chọn ăn ({checkedFood.length})
+                  </p>
+                  {checkedFood.map(renderAdjFood)}
+                </div>
+              )}
+              {playedNotFood.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                    Có đánh cầu · Chưa chọn ăn ({playedNotFood.length})
+                  </p>
+                  {playedNotFood.map(renderAdjFood)}
+                </div>
+              )}
+              {othersNotFood.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Thành viên khác ({othersNotFood.length})
+                  </p>
+                  {othersNotFood.map(renderAdjFood)}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex gap-2 pt-2">
           <Button type="button" variant="outline" className="flex-1" onClick={onClose}>Hủy</Button>
