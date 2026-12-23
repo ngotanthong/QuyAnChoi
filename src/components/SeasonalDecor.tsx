@@ -42,8 +42,6 @@ export function NoelSnowfall({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     if (!enabled) return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;

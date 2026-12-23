@@ -98,13 +98,16 @@ export function Field({
 }
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
-  ({ className = '', ...props }, ref) => (
-    <input
-      ref={ref}
-      className={`h-11 w-full max-w-full min-w-0 box-border rounded-lg border border-input bg-card px-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
-      {...props}
-    />
-  )
+  ({ className = '', ...props }, ref) => {
+    const widthCls = /\bw-\S+/.test(className) ? '' : 'w-full';
+    return (
+      <input
+        ref={ref}
+        className={`h-11 ${widthCls} max-w-full min-w-0 box-border rounded-lg border border-input bg-card px-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
+        {...props}
+      />
+    );
+  }
 );
 Input.displayName = 'Input';
 
@@ -120,6 +123,7 @@ export function MoneyInput({
 }) {
   const rawDigits = String(value ?? '').replace(/[^\d]/g, '');
   const formatted = rawDigits === '' ? '' : Number(rawDigits).toLocaleString('vi-VN');
+  const widthCls = /\bw-\S+/.test(className) ? '' : 'w-full';
 
   return (
     <input
@@ -131,7 +135,7 @@ export function MoneyInput({
         const digits = e.target.value.replace(/[^\d]/g, '');
         onValueChange(digits);
       }}
-      className={`h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base sm:text-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
+      className={`h-11 ${widthCls} max-w-full min-w-0 box-border rounded-lg border border-input bg-card px-3 text-base sm:text-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:opacity-50 ${className}`}
       {...props}
     />
   );

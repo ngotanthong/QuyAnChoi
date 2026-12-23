@@ -1308,6 +1308,12 @@ export function SessionDetailPage({
           data={data}
           onSaved={(updated) => {
             setData(updated);
+            setCached(cacheKey, updated);
+            invalidateCache('overview');
+            invalidateCache('sessions:');
+            invalidateCache('members:');
+            invalidateCache('ledger:');
+            invalidateCache('stats');
             setShowAdjustModal(false);
             toast('Đã tạo bản ghi điều chỉnh quyết toán và ghi nhật ký!', 'success');
           }}
@@ -2040,8 +2046,13 @@ function AdjustSessionModal({
   onSaved: (updated: SessionDetailData) => void;
 }) {
   const { toast } = useToast();
+  const [adjTab, setAdjTab] = useState<'expenses' | 'court' | 'food'>('expenses');
   const [reason, setReason] = useState('');
   const [maleX2, setMaleX2] = useState(Boolean(data.session.shuttle_male_x2));
+  const [courtState, setCourtState] = useState<
+    Record<number, { present: boolean; guest_male_count: number; guest_female_count: number; guest_unspecified_count: number }>
+  >({});
+  const [foodState, setFoodState] = useState<Record<number, { present: boolean; guest_count: number }>>({});
   const [expenses, setExpenses] = useState<
     Array<{
       id: number;
@@ -2068,11 +2079,41 @@ function AdjustSessionModal({
   >([]);
   const [saving, setSaving] = useState(false);
 
+  const activeMembers = data.members.filter(
+    (m) =>
+      m.is_active === 1 ||
+      data.courtAttendance.some((a) => a.member_id === m.id) ||
+      data.foodAttendance.some((a) => a.member_id === m.id)
+  );
+
   // Only reset form when modal opens (never wipe user typing on background rerenders)
   useEffect(() => {
     if (!open) return;
+    setAdjTab('expenses');
     setReason('');
     setMaleX2(Boolean(data.session.shuttle_male_x2));
+
+    const cMap: Record<number, { present: boolean; guest_male_count: number; guest_female_count: number; guest_unspecified_count: number }> = {};
+    for (const r of data.courtAttendance) {
+      if (r.present) {
+        cMap[r.member_id] = {
+          present: true,
+          guest_male_count: r.guest_male_count || 0,
+          guest_female_count: r.guest_female_count || 0,
+          guest_unspecified_count: r.guest_unspecified_count || 0,
+        };
+      }
+    }
+    setCourtState(cMap);
+
+    const fMap: Record<number, { present: boolean; guest_count: number }> = {};
+    for (const r of data.foodAttendance) {
+      if (r.present) {
+        fMap[r.member_id] = { present: true, guest_count: r.guest_count || 0 };
+      }
+    }
+    setFoodState(fMap);
+
     setExpenses(
       data.expenses.map((e) => ({
         id: e.id,
@@ -2102,12 +2143,39 @@ function AdjustSessionModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const courtCountTotal = Object.values(courtState).reduce(
+    (s, r) => (r.present ? s + 1 + r.guest_male_count + r.guest_female_count + r.guest_unspecified_count : s),
+    0
+  );
+  const foodCountTotal = Object.values(foodState).reduce(
+    (s, r) => (r.present ? s + 1 + r.guest_count : s),
+    0
+  );
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (reason.trim().length < 3) {
       toast('Vui lòng nhập lý do điều chỉnh (tối thiểu 3 ký tự)', 'error');
       return;
     }
+
+    const mappedCourt = Object.entries(courtState)
+      .filter(([, v]) => v.present)
+      .map(([id, v]) => ({
+        member_id: Number(id),
+        present: true,
+        guest_male_count: v.guest_male_count,
+        guest_female_count: v.guest_female_count,
+        guest_unspecified_count: v.guest_unspecified_count,
+      }));
+
+    const mappedFood = Object.entries(foodState)
+      .filter(([, v]) => v.present)
+      .map(([id, v]) => ({
+        member_id: Number(id),
+        present: true,
+        guest_count: v.guest_count,
+      }));
 
     const mappedDrinks = drinkItems.map((d) => {
       const qty = Math.max(1, Math.round(Number(d.quantityStr || 1)));
@@ -2153,10 +2221,13 @@ function AdjustSessionModal({
     });
 
     setSaving(true);
+    toast('Đang ghi điều chỉnh...', 'info');
     try {
       const updated = await api.post<SessionDetailData>(`/api/admin/sessions/${data.session.id}/adjust`, {
         reason: reason.trim(),
         shuttle_male_x2: maleX2,
+        courtAttendance: mappedCourt,
+        foodAttendance: mappedFood,
         expenses: mappedExpenses,
         drinkItems: mappedDrinks,
       });
@@ -2173,7 +2244,8 @@ function AdjustSessionModal({
       open={open}
       onClose={onClose}
       title={`Điều chỉnh sau chốt (v${data.session.settlement_version + 1})`}
-      subtitle="Bút toán cũ được giữ nguyên. Hệ thống ghi thêm phần chênh lệch và lưu nhật ký."
+      subtitle="Bút toán cũ giữ nguyên. Hệ thống ghi phần chênh lệch và lưu nhật ký."
+      fullScreenOnMobile
     >
       <form onSubmit={submit} className="space-y-4">
         <Field label="Lý do điều chỉnh (bắt buộc)">
@@ -2181,87 +2253,225 @@ function AdjustSessionModal({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             required
-            placeholder="VD: Nhập nhầm tiền cầu từ 160.000₫ thành 180.000₫"
+            placeholder="VD: Bổ sung thêm người đánh / sửa tiền cầu..."
+            className="min-h-[68px]"
           />
         </Field>
 
-        <label className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm cursor-pointer">
-          <input type="checkbox" checked={maleX2} onChange={(e) => setMaleX2(e.target.checked)} className="h-4 w-4 accent-primary" />
-          <span>Áp dụng Nam x2 tiền cầu</span>
-        </label>
-
-        <div className="space-y-2.5">
-          <p className="text-xs font-semibold text-foreground">Điều chỉnh số tiền các khoản chi:</p>
-          {expenses.map((exp, idx) => {
-            const isDrinkLinked = exp.category === 'DRINK' && drinkItems.some((d) => d.expense_id === exp.id);
-            const drinkSum = isDrinkLinked
-              ? drinkItems
-                  .filter((d) => d.expense_id === exp.id)
-                  .reduce((s, d) => s + Math.max(1, Number(d.quantityStr || 0)) * Math.max(0, Number(d.unitPriceStr || 0)), 0)
-              : 0;
-            return (
-              <div key={exp.id} className="flex items-center gap-2 rounded-lg border border-border p-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-foreground">{exp.title}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {CATEGORY_META[exp.category].label}
-                    {isDrinkLinked ? ' · Tự tính theo chai bên dưới' : ''}
-                  </p>
-                </div>
-                {isDrinkLinked ? (
-                  <Amount value={drinkSum} className="w-32 text-right font-mono text-sm font-bold text-primary" />
-                ) : (
-                  <MoneyInput
-                    value={exp.amountStr}
-                    onValueChange={(digits) => {
-                      setExpenses((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, amountStr: digits } : item))
-                      );
-                    }}
-                    placeholder="0"
-                    className="w-36 text-right"
-                  />
-                )}
-              </div>
-            );
-          })}
+        {/* Sub-tabs inside Adjust Modal */}
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-muted/60 p-1">
+          {[
+            { id: 'expenses', label: `Chi phí (${expenses.length})` },
+            { id: 'court', label: `Sân (${courtCountTotal})` },
+            { id: 'food', label: `Ăn (${foodCountTotal})` },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setAdjTab(t.id as any)}
+              className={`rounded-lg py-2 text-xs font-medium transition-colors cursor-pointer ${
+                adjTab === t.id ? 'bg-card text-primary shadow-xs' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {drinkItems.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-foreground">Điều chỉnh chi tiết nước uống:</p>
-            {drinkItems.map((d, idx) => (
-              <div key={idx} className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-foreground">{d.member_name}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">{d.drink_name}</p>
-                </div>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  value={d.quantityStr}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/[^\d]/g, '');
-                    setDrinkItems((prev) =>
-                      prev.map((it, i) => (i === idx ? { ...it, quantityStr: digits } : it))
-                    );
-                  }}
-                  className="h-9 w-14 text-center font-mono"
-                  aria-label="Số chai"
-                />
-                <span className="text-muted-foreground">×</span>
-                <MoneyInput
-                  value={d.unitPriceStr}
-                  onValueChange={(digits) => {
-                    setDrinkItems((prev) =>
-                      prev.map((it, i) => (i === idx ? { ...it, unitPriceStr: digits } : it))
-                    );
-                  }}
-                  className="h-9 w-28 text-right"
-                  aria-label="Đơn giá"
-                />
+        {adjTab === 'expenses' && (
+          <div className="space-y-3">
+            <label className="flex items-center gap-2.5 rounded-xl border border-border bg-muted/40 p-3 text-sm cursor-pointer">
+              <input type="checkbox" checked={maleX2} onChange={(e) => setMaleX2(e.target.checked)} className="h-4 w-4 accent-primary" />
+              <span>Áp dụng Nam x2 tiền cầu</span>
+            </label>
+
+            <div className="space-y-2.5">
+              {expenses.map((exp, idx) => {
+                const isDrinkLinked = exp.category === 'DRINK' && drinkItems.some((d) => d.expense_id === exp.id);
+                const drinkSum = isDrinkLinked
+                  ? drinkItems
+                      .filter((d) => d.expense_id === exp.id)
+                      .reduce((s, d) => s + Math.max(1, Number(d.quantityStr || 0)) * Math.max(0, Number(d.unitPriceStr || 0)), 0)
+                  : 0;
+                return (
+                  <div key={exp.id} className="space-y-2 rounded-xl border border-border p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {CATEGORY_META[exp.category].label}
+                        {exp.note ? ` · ${exp.note}` : ''}
+                      </span>
+                      {isDrinkLinked && (
+                        <Amount value={drinkSum} className="font-mono text-sm font-bold text-primary" />
+                      )}
+                    </div>
+                    {!isDrinkLinked && (
+                      <MoneyInput
+                        value={exp.amountStr}
+                        onValueChange={(digits) => {
+                          setExpenses((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, amountStr: digits } : item))
+                          );
+                        }}
+                        placeholder="0"
+                        className="text-right font-semibold"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {drinkItems.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-foreground">Chi tiết nước uống:</p>
+                {drinkItems.map((d, idx) => (
+                  <div key={idx} className="space-y-2 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">{d.member_name}</span>
+                      <span className="text-muted-foreground">{d.drink_name}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        value={d.quantityStr}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/[^\d]/g, '');
+                          setDrinkItems((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, quantityStr: digits } : it))
+                          );
+                        }}
+                        className="h-10 w-16 text-center font-mono"
+                        aria-label="Số chai"
+                      />
+                      <span className="text-muted-foreground">×</span>
+                      <div className="flex-1 min-w-0">
+                        <MoneyInput
+                          value={d.unitPriceStr}
+                          onValueChange={(digits) => {
+                            setDrinkItems((prev) =>
+                              prev.map((it, i) => (i === idx ? { ...it, unitPriceStr: digits } : it))
+                            );
+                          }}
+                          className="h-10 text-right"
+                          aria-label="Đơn giá"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+          </div>
+        )}
+
+        {adjTab === 'court' && (
+          <div className="space-y-2">
+            {activeMembers.map((m) => {
+              const cur = courtState[m.id] || { present: false, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 };
+              const toggle = () =>
+                setCourtState((prev) => ({
+                  ...prev,
+                  [m.id]: cur.present
+                    ? { present: false, guest_male_count: 0, guest_female_count: 0, guest_unspecified_count: 0 }
+                    : { ...cur, present: true },
+                }));
+              return (
+                <div
+                  key={m.id}
+                  className={`rounded-xl border p-2.5 ${cur.present ? 'border-primary/40 bg-accent/25' : 'border-border bg-card'}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button type="button" onClick={toggle} className="flex flex-1 items-center gap-2.5 text-left cursor-pointer">
+                      <input type="checkbox" checked={cur.present} readOnly className="h-5 w-5 rounded accent-primary pointer-events-none" />
+                      <span className="text-sm font-medium text-foreground">{m.name}</span>
+                    </button>
+                    {cur.present && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-muted-foreground">Khách N:</span>
+                        <button
+                          type="button"
+                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_male_count: Math.max(0, cur.guest_male_count - 1) } }))}
+                          className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="w-4 text-center font-mono font-bold">{cur.guest_male_count}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_male_count: cur.guest_male_count + 1 } }))}
+                          className="flex h-7 w-7 items-center justify-center rounded bg-primary/10 text-primary cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <span className="text-muted-foreground ml-1">Nữ:</span>
+                        <button
+                          type="button"
+                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_female_count: Math.max(0, cur.guest_female_count - 1) } }))}
+                          className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="w-4 text-center font-mono font-bold">{cur.guest_female_count}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCourtState((p) => ({ ...p, [m.id]: { ...cur, guest_female_count: cur.guest_female_count + 1 } }))}
+                          className="flex h-7 w-7 items-center justify-center rounded bg-primary/10 text-primary cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {adjTab === 'food' && (
+          <div className="space-y-2">
+            {activeMembers.map((m) => {
+              const cur = foodState[m.id] || { present: false, guest_count: 0 };
+              const toggle = () =>
+                setFoodState((prev) => ({
+                  ...prev,
+                  [m.id]: cur.present ? { present: false, guest_count: 0 } : { present: true, guest_count: 0 },
+                }));
+              return (
+                <div
+                  key={m.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${
+                    cur.present ? 'border-positive/40 bg-positive-soft/60' : 'border-border bg-card'
+                  }`}
+                >
+                  <button type="button" onClick={toggle} className="flex flex-1 items-center gap-2.5 text-left cursor-pointer">
+                    <input type="checkbox" checked={cur.present} readOnly className="h-5 w-5 rounded accent-primary pointer-events-none" />
+                    <span className="text-sm font-medium text-foreground">{m.name}</span>
+                  </button>
+                  {cur.present && (
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-muted-foreground">Khách:</span>
+                      <button
+                        type="button"
+                        onClick={() => setFoodState((p) => ({ ...p, [m.id]: { ...cur, guest_count: Math.max(0, cur.guest_count - 1) } }))}
+                        className="flex h-7 w-7 items-center justify-center rounded bg-secondary cursor-pointer"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span className="w-4 text-center font-mono font-bold">{cur.guest_count}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFoodState((p) => ({ ...p, [m.id]: { ...cur, guest_count: cur.guest_count + 1 } }))}
+                        className="flex h-7 w-7 items-center justify-center rounded bg-positive/15 text-positive cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
