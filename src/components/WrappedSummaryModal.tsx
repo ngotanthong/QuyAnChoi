@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Share2, X, Crown, Trophy, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Share2, X, Crown, Trophy, Sparkles, HeartHandshake } from 'lucide-react';
 import { renderSummaryBlob, type WrappedSummaryCard } from '../summaryImage';
 import { formatVND } from '../format';
 import { Avatar, Button, useToast } from './ui';
@@ -224,92 +224,146 @@ export function WrappedSummaryModal({
                     {card.badge}
                   </span>
                   <h2 className="mt-2.5 text-2xl font-extrabold tracking-tight">{card.label}</h2>
-                  <p className="mt-0.5 text-xs text-white/70">CLB Cầu Lông {card.clubName}</p>
-                </div>
-
-                {/* 2x2 KPIs */}
-                <div className="mt-5 grid grid-cols-2 gap-2.5">
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Buổi đánh</p>
-                    <p className="mt-1 font-mono text-xl font-extrabold">{card.totals.sessionsCount}</p>
-                    <p className="text-[10px] text-white/60">buổi đã chốt</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Lượt ra sân</p>
-                    <p className="mt-1 font-mono text-xl font-extrabold">{card.totals.totalPlayers}</p>
-                    <p className="text-[10px] text-white/60">TV &amp; khách</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Tổng chi phí</p>
-                    <p className="mt-1 font-mono text-base font-extrabold">{formatVND(card.totals.totalExpense)}</p>
-                    <p className="text-[10px] text-white/60">sân, cầu, ăn uống</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Đã đóng quỹ</p>
-                    <p className="mt-1 font-mono text-base font-extrabold">{formatVND(card.totals.totalContributed)}</p>
-                    <p className="text-[10px] text-white/60">tổng thu quỹ</p>
-                  </div>
-                </div>
-
-                {/* Top 3 Attendance */}
-                <div className="mt-4 rounded-2xl border border-white/15 bg-white/8 p-3.5">
-                  <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/75">
-                    <Trophy className="h-3.5 w-3.5 text-amber-300" /> Top chăm ra sân
+                  <p className="mt-0.5 text-xs text-white/70">
+                    {card.scope === 'personal' && card.personal
+                      ? `${card.personal.name} · CLB ${card.clubName}`
+                      : `CLB Cầu Lông ${card.clubName}`}
                   </p>
-                  {card.topAttendance.length === 0 ? (
-                    <p className="text-xs text-white/60">Chưa có dữ liệu điểm danh.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {card.topAttendance.map((m, idx) => (
-                        <div key={m.id} className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
-                                idx === 0
-                                  ? 'bg-amber-500 text-white'
-                                  : idx === 1
-                                    ? 'bg-slate-400 text-white'
-                                    : 'bg-orange-500 text-white'
-                              }`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <Avatar name={m.name} color={m.avatar_color} size="sm" />
-                            <span className="truncate text-sm font-semibold">{m.name}</span>
-                          </div>
-                          <span className="shrink-0 font-mono text-xs font-bold text-white/90">
-                            {m.sessionsPlayed} buổi
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
-                {/* Top Contributor */}
-                {card.topContributor && (
-                  <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/35 bg-amber-400/15 px-3.5 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Crown className="h-4 w-4 shrink-0 text-amber-300" />
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
-                          Top đại gia đóng quỹ
+                {card.scope === 'personal' && card.personal ? (
+                  <>
+                    {/* Personal 2x2 KPIs */}
+                    <div className="mt-5 grid grid-cols-2 gap-2.5">
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Buổi bạn đánh</p>
+                        <p className="mt-1 font-mono text-xl font-extrabold">{card.personal.sessionsPlayed}</p>
+                        <p className="text-[10px] text-white/60">
+                          {card.personal.attendanceRank
+                            ? `Hạng #${card.personal.attendanceRank} CLB`
+                            : `trên ${card.totals.sessionsCount} buổi`}
                         </p>
-                        <p className="truncate text-sm font-bold">{card.topContributor.name}</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Đã đóng quỹ</p>
+                        <p className="mt-1 font-mono text-base font-extrabold">
+                          {formatVND(card.personal.periodContributed)}
+                        </p>
+                        <p className="text-[10px] text-white/60">trong kỳ này</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Khách dẫn theo</p>
+                        <p className="mt-1 font-mono text-xl font-extrabold">{card.personal.guestsBrought}</p>
+                        <p className="text-[10px] text-white/60">lượt giao lưu</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Tổng buổi CLB</p>
+                        <p className="mt-1 font-mono text-xl font-extrabold">{card.totals.sessionsCount}</p>
+                        <p className="text-[10px] text-white/60">{card.totals.totalPlayers} lượt ra sân</p>
                       </div>
                     </div>
-                    <span className="shrink-0 font-mono text-sm font-extrabold text-amber-300">
-                      {formatVND(card.topContributor.totalContributed)}
-                    </span>
-                  </div>
-                )}
 
-                {/* Personal strip */}
-                {card.personal && card.personal.sessionsPlayed > 0 && (
-                  <p className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-center text-[11px] font-medium text-white/90">
-                    Riêng <span className="font-bold">{card.personal.name}</span>: {card.personal.sessionsPlayed} buổi · Đóng{' '}
-                    <span className="font-mono font-bold">{formatVND(card.personal.periodContributed)}</span>
-                  </p>
+                    {card.personal.topBuddy && (
+                      <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-white/10 p-3.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Avatar name={card.personal.topBuddy.name} color={card.personal.topBuddy.avatar_color} size="md" />
+                          <div className="min-w-0">
+                            <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/70">
+                              <HeartHandshake className="h-3.5 w-3.5" /> Đối tác / cạ cứng
+                            </p>
+                            <p className="truncate text-sm font-bold">{card.personal.topBuddy.name}</p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-bold text-white/90">
+                          {card.personal.topBuddy.sharedSessions} buổi chung
+                        </span>
+                      </div>
+                    )}
+
+                    <p className="mt-4 rounded-2xl bg-white/10 px-3.5 py-3 text-center text-xs text-white/90">
+                      Cảm ơn <span className="font-bold">{card.personal.name}</span> đã luôn đồng hành cùng{' '}
+                      <span className="font-bold">{card.clubName}</span>!
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    {/* Group 2x2 KPIs */}
+                    <div className="mt-5 grid grid-cols-2 gap-2.5">
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Buổi đánh</p>
+                        <p className="mt-1 font-mono text-xl font-extrabold">{card.totals.sessionsCount}</p>
+                        <p className="text-[10px] text-white/60">buổi đã chốt</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Lượt ra sân</p>
+                        <p className="mt-1 font-mono text-xl font-extrabold">{card.totals.totalPlayers}</p>
+                        <p className="text-[10px] text-white/60">TV &amp; khách</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Tổng chi phí</p>
+                        <p className="mt-1 font-mono text-base font-extrabold">{formatVND(card.totals.totalExpense)}</p>
+                        <p className="text-[10px] text-white/60">sân, cầu, ăn uống</p>
+                      </div>
+                      <div className="rounded-2xl border border-white/15 bg-white/10 p-3">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-white/65">Đã đóng quỹ</p>
+                        <p className="mt-1 font-mono text-base font-extrabold">{formatVND(card.totals.totalContributed)}</p>
+                        <p className="text-[10px] text-white/60">tổng thu quỹ</p>
+                      </div>
+                    </div>
+
+                    {/* Top 3 Attendance */}
+                    <div className="mt-4 rounded-2xl border border-white/15 bg-white/8 p-3.5">
+                      <p className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-white/75">
+                        <Trophy className="h-3.5 w-3.5 text-amber-300" /> Top chăm ra sân
+                      </p>
+                      {card.topAttendance.length === 0 ? (
+                        <p className="text-xs text-white/60">Chưa có dữ liệu điểm danh.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {card.topAttendance.map((m, idx) => (
+                            <div key={m.id} className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                                    idx === 0
+                                      ? 'bg-amber-500 text-white'
+                                      : idx === 1
+                                        ? 'bg-slate-400 text-white'
+                                        : 'bg-orange-500 text-white'
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <Avatar name={m.name} color={m.avatar_color} size="sm" />
+                                <span className="truncate text-sm font-semibold">{m.name}</span>
+                              </div>
+                              <span className="shrink-0 font-mono text-xs font-bold text-white/90">
+                                {m.sessionsPlayed} buổi
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Top Contributor */}
+                    {card.topContributor && (
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/35 bg-amber-400/15 px-3.5 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Crown className="h-4 w-4 shrink-0 text-amber-300" />
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                              Top đại gia đóng quỹ
+                            </p>
+                            <p className="truncate text-sm font-bold">{card.topContributor.name}</p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-sm font-extrabold text-amber-300">
+                          {formatVND(card.topContributor.totalContributed)}
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <p className="mt-auto pt-4 text-center text-[11px] text-white/60">

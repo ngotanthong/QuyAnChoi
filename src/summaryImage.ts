@@ -2,6 +2,7 @@ import { formatVND } from './format';
 
 export interface WrappedSummaryCard {
   key: string;
+  scope: 'group' | 'personal';
   period: 'week' | 'month' | '6m' | '12m';
   badge: string;
   label: string;
@@ -29,9 +30,16 @@ export interface WrappedSummaryCard {
   } | null;
   personal: {
     name: string;
+    avatar_color?: string;
     sessionsPlayed: number;
     guestsBrought: number;
     periodContributed: number;
+    attendanceRank?: number | null;
+    topBuddy?: {
+      name: string;
+      avatar_color: string;
+      sharedSessions: number;
+    } | null;
   } | null;
 }
 
@@ -147,112 +155,173 @@ export async function renderSummaryBlob(card: WrappedSummaryCard): Promise<Blob>
   // Club subtitle
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   ctx.font = '500 13px Inter, -apple-system, sans-serif';
-  ctx.fillText(`CLB Cầu Lông ${card.clubName}`, width / 2, y);
+  ctx.fillText(
+    card.scope === 'personal' && card.personal
+      ? `${card.personal.name} · CLB ${card.clubName}`
+      : `CLB Cầu Lông ${card.clubName}`,
+    width / 2,
+    y
+  );
   y += 32;
 
-  // 2x2 KPI Grid
   const gap = 12;
   const boxW = (width - pad * 2 - gap) / 2;
   const boxH = 78;
-  const kpis = [
-    { label: 'BUỔI ĐÃ ĐÁNH', value: `${card.totals.sessionsCount}`, sub: 'buổi đã chốt' },
-    { label: 'LƯỢT RA SÂN', value: `${card.totals.totalPlayers}`, sub: 'thành viên & khách' },
-    { label: 'TỔNG CHI PHÍ', value: formatVND(card.totals.totalExpense), sub: 'sân, cầu, ăn uống' },
-    { label: 'ĐÃ ĐÓNG QUỸ', value: formatVND(card.totals.totalContributed), sub: 'tổng thu quỹ' },
-  ];
 
-  kpis.forEach((k, i) => {
-    const col = i % 2;
-    const row = Math.floor(i / 2);
-    const bx = pad + col * (boxW + gap);
-    const by = y + row * (boxH + gap);
-    drawRoundRect(ctx, bx, by, boxW, boxH, 16, 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.16)');
-    ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
-    ctx.font = '700 10px Inter, -apple-system, sans-serif';
-    ctx.fillText(k.label, bx + 14, by + 13);
+  if (card.scope === 'personal' && card.personal) {
+    const p = card.personal;
+    const pKpis = [
+      {
+        label: 'BUỔI BẠN ĐÁNH',
+        value: `${p.sessionsPlayed}`,
+        sub: p.attendanceRank ? `Hạng #${p.attendanceRank} CLB` : `trên ${card.totals.sessionsCount} buổi`,
+      },
+      {
+        label: 'ĐÃ ĐÓNG QUỸ',
+        value: formatVND(p.periodContributed),
+        sub: 'trong kỳ này',
+      },
+      {
+        label: 'KHÁCH DẪN THEO',
+        value: `${p.guestsBrought}`,
+        sub: 'lượt giao lưu',
+      },
+      {
+        label: 'TỔNG BUỔI CLB',
+        value: `${card.totals.sessionsCount}`,
+        sub: `${card.totals.totalPlayers} lượt ra sân`,
+      },
+    ];
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 19px Inter, -apple-system, sans-serif';
-    ctx.fillText(k.value, bx + 14, by + 32);
-
-    ctx.fillStyle = 'rgba(255,255,255,0.58)';
-    ctx.font = '500 11px Inter, -apple-system, sans-serif';
-    ctx.fillText(k.sub, bx + 14, by + 56);
-  });
-
-  y += boxH * 2 + gap + 24;
-
-  // Top 3 Attendance
-  const sectionH = 42 + Math.max(1, card.topAttendance.length) * 38;
-  drawRoundRect(ctx, pad, y, width - pad * 2, sectionH, 16, 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.14)');
-  ctx.textAlign = 'left';
-  ctx.fillStyle = pal.badgeText;
-  ctx.font = '700 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('TOP CHĂM RA SÂN', pad + 16, y + 14);
-
-  if (card.topAttendance.length === 0) {
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.font = '500 12px Inter, -apple-system, sans-serif';
-    ctx.fillText('Chưa có dữ liệu điểm danh.', pad + 16, y + 40);
-  } else {
-    card.topAttendance.forEach((m, idx) => {
-      const ry = y + 38 + idx * 38;
-      const rankColors = ['#f59e0b', '#94a3b8', '#f97316'];
-      ctx.beginPath();
-      ctx.arc(pad + 26, ry + 13, 11, 0, Math.PI * 2);
-      ctx.fillStyle = rankColors[idx] || pal.accent;
-      ctx.fill();
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '800 11px Inter, -apple-system, sans-serif';
-      ctx.fillText(`${idx + 1}`, pad + 26, ry + 7);
-
+    pKpis.forEach((k, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const bx = pad + col * (boxW + gap);
+      const by = y + row * (boxH + gap);
+      drawRoundRect(ctx, bx, by, boxW, boxH, 16, 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.16)');
       ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '700 10px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.label, bx + 14, by + 13);
       ctx.fillStyle = '#ffffff';
-      ctx.font = idx === 0 ? '700 14px Inter, -apple-system, sans-serif' : '600 13px Inter, -apple-system, sans-serif';
-      ctx.fillText(m.name, pad + 48, ry + 5);
+      ctx.font = '800 19px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.value, bx + 14, by + 32);
+      ctx.fillStyle = 'rgba(255,255,255,0.58)';
+      ctx.font = '500 11px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.sub, bx + 14, by + 56);
+    });
 
+    y += boxH * 2 + gap + 24;
+
+    if (p.topBuddy) {
+      drawRoundRect(ctx, pad, y, width - pad * 2, 74, 16, 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.18)');
+      ctx.textAlign = 'left';
+      ctx.fillStyle = pal.badgeText;
+      ctx.font = '700 10px Inter, -apple-system, sans-serif';
+      ctx.fillText('ĐỐI TÁC / CẠ CỨNG CỦA BẠN', pad + 16, y + 14);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 16px Inter, -apple-system, sans-serif';
+      ctx.fillText(p.topBuddy.name, pad + 16, y + 34);
       ctx.textAlign = 'right';
       ctx.fillStyle = pal.accent;
       ctx.font = '700 13px Inter, -apple-system, sans-serif';
-      ctx.fillText(`${m.sessionsPlayed} buổi`, width - pad - 16, ry + 6);
-    });
-  }
+      ctx.fillText(`Đánh chung ${p.topBuddy.sharedSessions} buổi`, width - pad - 16, y + 36);
+      y += 90;
+    }
 
-  y += sectionH + 14;
-
-  // Top Contributor highlight
-  if (card.topContributor) {
-    drawRoundRect(ctx, pad, y, width - pad * 2, 62, 16, 'rgba(251,191,36,0.16)', 'rgba(251,191,36,0.38)');
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#fde68a';
-    ctx.font = '700 10px Inter, -apple-system, sans-serif';
-    ctx.fillText('TOP ĐẠI GIA ĐÓNG QUỸ', pad + 16, y + 12);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 15px Inter, -apple-system, sans-serif';
-    ctx.fillText(card.topContributor.name, pad + 16, y + 30);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '800 15px Inter, -apple-system, sans-serif';
-    ctx.fillText(formatVND(card.topContributor.totalContributed), width - pad - 16, y + 30);
-    y += 76;
-  }
-
-  // Personal strip if available
-  if (card.personal && card.personal.sessionsPlayed > 0) {
-    drawRoundRect(ctx, pad, y, width - pad * 2, 46, 12, 'rgba(255,255,255,0.1)');
+    drawRoundRect(ctx, pad, y, width - pad * 2, 54, 14, 'rgba(255,255,255,0.08)');
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
     ctx.font = '600 12px Inter, -apple-system, sans-serif';
-    ctx.fillText(
-      `Riêng ${card.personal.name}: ${card.personal.sessionsPlayed} buổi · Đóng ${formatVND(card.personal.periodContributed)}`,
-      width / 2,
-      y + 16
-    );
+    ctx.fillText(`Cảm ơn ${p.name} đã luôn đồng hành cùng ${card.clubName}!`, width / 2, y + 20);
+  } else {
+    // 2x2 KPI Grid (Group card)
+    const kpis = [
+      { label: 'BUỔI ĐÃ ĐÁNH', value: `${card.totals.sessionsCount}`, sub: 'buổi đã chốt' },
+      { label: 'LƯỢT RA SÂN', value: `${card.totals.totalPlayers}`, sub: 'thành viên & khách' },
+      { label: 'TỔNG CHI PHÍ', value: formatVND(card.totals.totalExpense), sub: 'sân, cầu, ăn uống' },
+      { label: 'ĐÃ ĐÓNG QUỸ', value: formatVND(card.totals.totalContributed), sub: 'tổng thu quỹ' },
+    ];
+
+    kpis.forEach((k, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const bx = pad + col * (boxW + gap);
+      const by = y + row * (boxH + gap);
+      drawRoundRect(ctx, bx, by, boxW, boxH, 16, 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0.16)');
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '700 10px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.label, bx + 14, by + 13);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 19px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.value, bx + 14, by + 32);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.58)';
+      ctx.font = '500 11px Inter, -apple-system, sans-serif';
+      ctx.fillText(k.sub, bx + 14, by + 56);
+    });
+
+    y += boxH * 2 + gap + 24;
+
+    // Top 3 Attendance
+    const sectionH = 42 + Math.max(1, card.topAttendance.length) * 38;
+    drawRoundRect(ctx, pad, y, width - pad * 2, sectionH, 16, 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.14)');
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.badgeText;
+    ctx.font = '700 11px Inter, -apple-system, sans-serif';
+    ctx.fillText('TOP CHĂM RA SÂN', pad + 16, y + 14);
+
+    if (card.topAttendance.length === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.font = '500 12px Inter, -apple-system, sans-serif';
+      ctx.fillText('Chưa có dữ liệu điểm danh.', pad + 16, y + 40);
+    } else {
+      card.topAttendance.forEach((m, idx) => {
+        const ry = y + 38 + idx * 38;
+        const rankColors = ['#f59e0b', '#94a3b8', '#f97316'];
+        ctx.beginPath();
+        ctx.arc(pad + 26, ry + 13, 11, 0, Math.PI * 2);
+        ctx.fillStyle = rankColors[idx] || pal.accent;
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 11px Inter, -apple-system, sans-serif';
+        ctx.fillText(`${idx + 1}`, pad + 26, ry + 7);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = idx === 0 ? '700 14px Inter, -apple-system, sans-serif' : '600 13px Inter, -apple-system, sans-serif';
+        ctx.fillText(m.name, pad + 48, ry + 5);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = pal.accent;
+        ctx.font = '700 13px Inter, -apple-system, sans-serif';
+        ctx.fillText(`${m.sessionsPlayed} buổi`, width - pad - 16, ry + 6);
+      });
+    }
+
+    y += sectionH + 14;
+
+    // Top Contributor highlight
+    if (card.topContributor) {
+      drawRoundRect(ctx, pad, y, width - pad * 2, 62, 16, 'rgba(251,191,36,0.16)', 'rgba(251,191,36,0.38)');
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '700 10px Inter, -apple-system, sans-serif';
+      ctx.fillText('TOP ĐẠI GIA ĐÓNG QUỸ', pad + 16, y + 12);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 15px Inter, -apple-system, sans-serif';
+      ctx.fillText(card.topContributor.name, pad + 16, y + 30);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '800 15px Inter, -apple-system, sans-serif';
+      ctx.fillText(formatVND(card.topContributor.totalContributed), width - pad - 16, y + 30);
+    }
   }
 
   // Balanced footer

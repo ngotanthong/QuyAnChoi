@@ -692,14 +692,14 @@ export function createPublicRouter(db) {
       const totalContributed = Number(contribRow?.total_contributed || 0);
 
       if (sessionsCount === 0 && totalContributed === 0) {
-        return null;
+        return [];
       }
 
       let personal = null;
       if (memberId) {
-        const [pRow, pContrib] = await Promise.all([
+        const [pRow, pContrib, pBuddyRow, pAllAttend] = await Promise.all([
           db.get(
-            `SELECT m.name,
+            `SELECT m.name, m.avatar_color,
                     COALESCE(COUNT(DISTINCT CASE WHEN a.present = 1 AND s.is_deleted = 0 AND s.status = 'SETTLED'
                       AND s.play_date >= ? AND s.play_date <= ? THEN s.id END), 0) AS sessions_played,
                     COALESCE(SUM(CASE WHEN a.present = 1 AND s.is_deleted = 0 AND s.status = 'SETTLED'
@@ -726,16 +726,65 @@ export function createPublicRouter(db) {
                AND substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?`,
             memberId, startDate, endDate
           ),
+          db.get(
+            `SELECT m.id, m.name, m.avatar_color, COUNT(DISTINCT a2.session_id) AS shared_sessions
+             FROM session_court_attendance a1
+             JOIN session_court_attendance a2 ON a2.session_id = a1.session_id AND a2.present = 1 AND a2.member_id != ?
+             JOIN sessions s ON s.id = a1.session_id
+             JOIN members m ON m.id = a2.member_id
+             WHERE a1.member_id = ? AND a1.present = 1 AND m.is_active = 1
+               AND s.is_deleted = 0 AND s.status = 'SETTLED'
+               AND s.play_date >= ? AND s.play_date <= ?
+             GROUP BY m.id
+             ORDER BY shared_sessions DESC, m.name ASC
+             LIMIT 1`,
+            memberId, memberId, startDate, endDate
+          ),
+          db.all(
+            `SELECT m.id, COUNT(DISTINCT a.session_id) AS cnt
+             FROM session_court_attendance a
+             JOIN sessions s ON s.id = a.session_id
+             JOIN members m ON m.id = a.member_id
+             WHERE a.present = 1 AND m.is_active = 1
+               AND s.is_deleted = 0 AND s.status = 'SETTLED'
+               AND s.play_date >= ? AND s.play_date <= ?
+             GROUP BY m.id
+             ORDER BY cnt DESC, m.name ASC`,
+            startDate, endDate
+          ),
         ]);
         if (pRow) {
+          const rankIdx = pAllAttend.findIndex((r) => Number(r.id) === memberId);
           personal = {
             name: pRow.name,
+            avatar_color: pRow.avatar_color || '#2563eb',
             sessionsPlayed: Number(pRow.sessions_played || 0),
             guestsBrought: Number(pRow.guests_brought || 0),
             periodContributed: Number(pContrib?.total_contributed || 0),
+            attendanceRank: rankIdx >= 0 ? rankIdx + 1 : null,
+            topBuddy: pBuddyRow
+              ? {
+                  name: pBuddyRow.name,
+                  avatar_color: pBuddyRow.avatar_color,
+                  sharedSessions: Number(pBuddyRow.shared_sessions || 0),
+                }
+              : null,
           };
         }
       }
+
+      // Check distinct active months inside this period for 6m / 12m eligibility
+      const distinctMonthsRow = await db.get(
+        `SELECT COUNT(DISTINCT substr(play_date, 1, 7)) AS active_months
+         FROM sessions
+         WHERE is_deleted = 0 AND status = 'SETTLED'
+           AND play_date >= ? AND play_date <= ?`,
+        startDate, endDate
+      );
+      const activeMonths = Number(distinctMonthsRow?.active_months || 0);
+
+      if (period === '6m' && activeMonths < 4) return [];
+      if (period === '12m' && activeMonths < 8) return [];
 
       let clubName = 'Đập hụt';
       if (clubRow?.value_json) {
@@ -745,10 +794,11 @@ export function createPublicRouter(db) {
         } catch {}
       }
 
-      return {
-        key,
+      const groupCard = {
+        key: `group:${key}`,
+        scope: 'group',
         period,
-        badge,
+        badge: `${badge} · CẢ NHÓM`,
         label,
         startDate,
         endDate,
@@ -774,24 +824,46 @@ export function createPublicRouter(db) {
               totalContributed: Number(topContribRows[0].total_contributed || 0),
             }
           : null,
-        personal,
+        personal: null,
       };
+
+      const out = [groupCard];
+
+      if (personal && (personal.sessionsPlayed > 0 || personal.periodContributed > 0)) {
+        out.push({
+          key: `personal:${key}:${memberId}`,
+          scope: 'personal',
+          period,
+          badge: `${badge} · CÁ NHÂN`,
+          label,
+          startDate,
+          endDate,
+          clubName,
+          totals: {
+            sessionsCount,
+            totalPlayers,
+            totalExpense,
+            totalContributed,
+          },
+          topAttendance: [],
+          topContributor: null,
+          personal,
+        });
+      }
+
+      return out;
     };
 
-    const pickLatest = async (period, badge, getRange) => {
-      const current = await computePeriodCard(period, badge, getRange(0));
-      if (current) return current;
-      return computePeriodCard(period, badge, getRange(-1));
-    };
-
+    // Strict time milestones: ONLY evaluate COMPLETED periods (offset = -1).
+    // A brand-new club won't be flooded with 4 cards immediately.
     const results = await Promise.all([
-      pickLatest('week', 'TÓM TẮT TUẦN', getWeekRange),
-      pickLatest('month', 'TÓM TẮT THÁNG', getMonthRange),
-      pickLatest('6m', 'NHÌN LẠI 6 THÁNG', getHalfYearRange),
-      pickLatest('12m', 'TỔNG KẾT 12 THÁNG', getYearRange),
+      computePeriodCard('week', 'TÓM TẮT TUẦN', getWeekRange(-1)),
+      computePeriodCard('month', 'TÓM TẮT THÁNG', getMonthRange(-1)),
+      computePeriodCard('6m', 'NHÌN LẠI 6 THÁNG', getHalfYearRange(-1)),
+      computePeriodCard('12m', 'TỔNG KẾT 12 THÁNG', getYearRange(-1)),
     ]);
 
-    const cards = results.filter(Boolean);
+    const cards = results.flat();
     res.json({ cards });
   });
 
