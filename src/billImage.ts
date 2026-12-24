@@ -35,16 +35,23 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
 
   const expRows = expenses.length > 0 ? expenses.length : 1;
   const memberRows = billLines.length > 0 ? billLines.length : 1;
-  const debtorSectionHeight = debtors.length > 0 ? 44 + debtors.length * 24 + 14 : 44;
-  const creditorSectionHeight = creditors.length > 0 ? 44 + creditors.length * 24 + 14 : 44;
+  const debtorRowH = (idx: number) => (idx < 3 ? 30 : 24);
+  const debtorSectionHeight =
+    debtors.length > 0
+      ? 42 + debtors.reduce((s, _, i) => s + debtorRowH(i), 0) + 12
+      : 48;
+  const creditorSectionHeight =
+    creditors.length > 0
+      ? 42 + creditors.reduce((s, _, i) => s + debtorRowH(i), 0) + 12
+      : 48;
 
   const height =
     96 + // header
     48 + expRows * 24 + 36 + // expenses section
     48 + memberRows * 30 + 16 + // members section
     debtorSectionHeight + // debtors section
-    creditorSectionHeight + // productive members (surplus) section
-    44; // footer
+    creditorSectionHeight + // top đại gia section
+    48; // footer
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -71,8 +78,8 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   ctx.font = '500 12px Inter, -apple-system, sans-serif';
   const metaParts = [
     formatWeekdayDate(session.play_date),
-    `${preview.counts.totalPlayers} đánh`,
-    preview.counts.totalDiners > 0 ? `${preview.counts.totalDiners} ăn` : '',
+    `${preview.counts.totalPlayers} người đánh`,
+    preview.counts.totalDiners > 0 ? `${preview.counts.totalDiners} người đi ăn` : '',
     session.shuttle_male_x2 ? 'Nam x2' : '',
   ].filter(Boolean);
   ctx.fillText(metaParts.join(' · '), width / 2, y);
@@ -87,6 +94,20 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     ctx.moveTo(pad, yy);
     ctx.lineTo(width - pad, yy);
     ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawRoundedRect = (rx: number, ry: number, rw: number, rh: number, r: number, fill: string, stroke?: string) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, rw, rh, r);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     ctx.restore();
   };
 
@@ -149,13 +170,13 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   drawDashedLine(y);
   y += 14;
 
-  // Section 2: Session Settlement Breakdown (100% aligned with settled table)
+  // Section 2: Session Settlement Breakdown (neutral text color for Chênh lệch)
   ctx.textAlign = 'left';
   ctx.fillStyle = '#6b7280';
   ctx.font = '700 11px Inter, -apple-system, sans-serif';
   ctx.fillText('CHỐT BUỔI HÔM NAY', pad, y);
   ctx.textAlign = 'right';
-  ctx.fillText('PHẢI CHỊU', width - pad - 122, y);
+  ctx.fillText('PHẢI CHỊU', width - pad - 115, y);
   ctx.fillText('CHÊNH LỆCH', width - pad, y);
   y += 22;
 
@@ -170,60 +191,23 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#4b5563';
     ctx.font = '500 12px "JetBrains Mono", monospace';
-    ctx.fillText(formatVND(line.totalCharge), width - pad - 122, y);
+    ctx.fillText(formatVND(line.totalCharge), width - pad - 115, y);
 
-    if (line.netDelta < 0) {
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.fillText(`-${formatVND(-line.netDelta)}`, width - pad, y);
-    } else if (line.netDelta > 0) {
-      ctx.fillStyle = '#059669';
-      ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.fillText(`+${formatVND(line.netDelta)}`, width - pad, y);
-    } else {
-      ctx.fillStyle = '#6b7280';
-      ctx.font = '600 12.5px "JetBrains Mono", monospace';
-      ctx.fillText('0₫', width - pad, y);
-    }
+    ctx.fillStyle = line.netDelta === 0 ? '#6b7280' : '#374151';
+    ctx.font = '600 12.5px "JetBrains Mono", monospace';
+    ctx.fillText(
+      line.netDelta === 0 ? '0₫' : formatVND(line.netDelta, { signed: true }),
+      width - pad,
+      y
+    );
     y += 30;
   }
 
-  // Section 4: Productive Members (Positive Balance / Surplus)
   y += 6;
   drawDashedLine(y);
   y += 14;
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#059669';
-  ctx.font = '700 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('THÀNH VIÊN NĂNG SUẤT', pad, y);
-  y += 22;
-
-  if (creditors.length === 0) {
-    ctx.fillStyle = '#6b7280';
-    ctx.font = '500 12px Inter, -apple-system, sans-serif';
-    ctx.fillText('Chưa có', pad, y);
-    y += 24;
-  } else {
-    for (const c of creditors) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#111827';
-      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
-      ctx.fillText(c.name, pad, y);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#059669';
-      ctx.font = '700 12.5px "JetBrains Mono", monospace';
-      ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad, y);
-      y += 24;
-    }
-  }
-
-  y += 6;
-  drawDashedLine(y);
-  y += 14;
-
-  // Section 3: Unpaid Members
+  // Section 3: Unpaid Members (Top 3 highlighted)
   ctx.textAlign = 'left';
   ctx.fillStyle = '#dc2626';
   ctx.font = '700 11px Inter, -apple-system, sans-serif';
@@ -236,21 +220,46 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     ctx.fillText('Tất cả đã thanh toán đủ', pad, y);
     y += 24;
   } else {
-    for (const d of debtors) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#111827';
-      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
-      ctx.fillText(d.name, pad, y);
+    debtors.forEach((d, idx) => {
+      const isTop3 = idx < 3;
+      const rowH = isTop3 ? 30 : 24;
+      if (isTop3) {
+        const bg = idx === 0 ? '#fef2f2' : idx === 1 ? '#fff1f2' : '#fff7ed';
+        const border = idx === 0 ? '#fecaca' : idx === 1 ? '#fecdd3' : '#fed7aa';
+        drawRoundedRect(pad - 6, y - 4, width - (pad - 6) * 2, 26, 7, bg, border);
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '700 12.5px "JetBrains Mono", monospace';
-      ctx.fillText(formatVND(-(d.current_balance ?? 0)), width - pad, y);
-      y += 24;
-    }
+        const badgeBg = idx === 0 ? '#dc2626' : idx === 1 ? '#e11d48' : '#ea580c';
+        drawRoundedRect(pad, y, 18, 18, 9, badgeBg);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.fillText(String(idx + 1), pad + 9, y + 3);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#111827';
+        ctx.font = '700 12.5px Inter, -apple-system, sans-serif';
+        ctx.fillText(d.name, pad + 25, y + 2);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#dc2626';
+        ctx.font = '700 12.5px "JetBrains Mono", monospace';
+        ctx.fillText(formatVND(-(d.current_balance ?? 0)), width - pad - 2, y + 2);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#374151';
+        ctx.font = '500 12px Inter, -apple-system, sans-serif';
+        ctx.fillText(`${idx + 1}. ${d.name}`, pad, y);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#dc2626';
+        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.fillText(formatVND(-(d.current_balance ?? 0)), width - pad, y);
+      }
+      y += rowH;
+    });
   }
 
-  // Section 4: Productive Members (Positive Balance / Surplus)
+  // Section 4: Top Đại Gia (Surplus Members, Top 3 highlighted)
   y += 6;
   drawDashedLine(y);
   y += 14;
@@ -258,7 +267,7 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#059669';
   ctx.font = '700 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('THÀNH VIÊN NĂNG SUẤT', pad, y);
+  ctx.fillText('TOP ĐẠI GIA', pad, y);
   y += 22;
 
   if (creditors.length === 0) {
@@ -267,18 +276,43 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     ctx.fillText('Chưa có', pad, y);
     y += 24;
   } else {
-    for (const c of creditors) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#111827';
-      ctx.font = '600 12.5px Inter, -apple-system, sans-serif';
-      ctx.fillText(c.name, pad, y);
+    creditors.forEach((c, idx) => {
+      const isTop3 = idx < 3;
+      const rowH = isTop3 ? 30 : 24;
+      if (isTop3) {
+        const bg = idx === 0 ? '#fffbeb' : idx === 1 ? '#f8fafc' : '#fff7ed';
+        const border = idx === 0 ? '#fde68a' : idx === 1 ? '#cbd5e1' : '#fed7aa';
+        drawRoundedRect(pad - 6, y - 4, width - (pad - 6) * 2, 26, 7, bg, border);
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#059669';
-      ctx.font = '700 12.5px "JetBrains Mono", monospace';
-      ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad, y);
-      y += 24;
-    }
+        const badgeBg = idx === 0 ? '#f59e0b' : idx === 1 ? '#64748b' : '#f97316';
+        drawRoundedRect(pad, y, 18, 18, 9, badgeBg);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.fillText(String(idx + 1), pad + 9, y + 3);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#111827';
+        ctx.font = '700 12.5px Inter, -apple-system, sans-serif';
+        ctx.fillText(c.name, pad + 25, y + 2);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#059669';
+        ctx.font = '700 12.5px "JetBrains Mono", monospace';
+        ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad - 2, y + 2);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#374151';
+        ctx.font = '500 12px Inter, -apple-system, sans-serif';
+        ctx.fillText(`${idx + 1}. ${c.name}`, pad, y);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#059669';
+        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.fillText(`+${formatVND(c.current_balance ?? 0)}`, width - pad, y);
+      }
+      y += rowH;
+    });
   }
 
   y += 6;
@@ -287,7 +321,7 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9ca3af';
   ctx.font = '500 11px Inter, -apple-system, sans-serif';
-  ctx.fillText('Quỹ Cầu Lông của Đập hụt · ngotanthong ', width / 2, y);
+  ctx.fillText('Quỹ Cầu Lông của Đập hụt · ngotanthong', width / 2, y);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {

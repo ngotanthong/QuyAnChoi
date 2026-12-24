@@ -1457,8 +1457,8 @@ function ShareSummaryCard({
               {session.title}
             </p>
             <p className="mt-0.5 text-[11px] text-neutral-500">
-              {formatWeekdayDate(session.play_date)} · {preview.counts.totalPlayers} đánh
-              {preview.counts.totalDiners > 0 ? ` · ${preview.counts.totalDiners} ăn` : ''}
+              {formatWeekdayDate(session.play_date)} · {preview.counts.totalPlayers} người đánh
+              {preview.counts.totalDiners > 0 ? ` · ${preview.counts.totalDiners} người đi ăn` : ''}
               {session.shuttle_male_x2 ? ' · Nam x2' : ''}
             </p>
           </div>
@@ -1497,7 +1497,7 @@ function ShareSummaryCard({
             </div>
           </div>
 
-          {/* 2. Per-member session settlement (100% aligned with Chốt quyết toán) */}
+          {/* 2. Per-member session settlement (neutral text color for Chênh lệch) */}
           <div className="space-y-1 border-b border-dashed border-neutral-300 pb-3">
             <div className="grid grid-cols-12 pb-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
               <span className="col-span-5">Chốt buổi này</span>
@@ -1516,21 +1516,15 @@ function ShareSummaryCard({
                   <div className="col-span-3 text-right font-mono text-[11px] text-neutral-600">
                     {formatVND(l.totalCharge)}
                   </div>
-                  <div className="col-span-4 text-right font-mono font-bold">
-                    {l.netDelta < 0 ? (
-                      <span className="text-red-600">-{formatVND(-l.netDelta)}</span>
-                    ) : l.netDelta > 0 ? (
-                      <span className="text-emerald-600">+{formatVND(l.netDelta)}</span>
-                    ) : (
-                      <span className="text-neutral-400">0₫</span>
-                    )}
+                  <div className="col-span-4 text-right font-mono font-semibold text-neutral-700">
+                    {l.netDelta === 0 ? '0₫' : formatVND(l.netDelta, { signed: true })}
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* 3. Unpaid Members List */}
+          {/* 3. Unpaid Members List (Top 3 highlighted) */}
           <div className="space-y-1.5 border-b border-dashed border-neutral-300 pb-3">
             <p className="text-[10px] font-bold uppercase tracking-wider text-red-600">
               Chưa thanh toán
@@ -1538,36 +1532,90 @@ function ShareSummaryCard({
             {debtors.length === 0 ? (
               <p className="text-xs font-medium text-emerald-600">Tất cả đã thanh toán đủ</p>
             ) : (
-              <div className="divide-y divide-neutral-100">
-                {debtors.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between py-1">
-                    <span className="font-semibold text-neutral-900">{d.name}</span>
-                    <span className="font-mono font-bold text-red-600">
-                      {formatVND(-(d.current_balance ?? 0))}
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-1.5">
+                {debtors.map((d, idx) => {
+                  const isTop3 = idx < 3;
+                  const rowCls =
+                    idx === 0
+                      ? 'rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5'
+                      : idx === 1
+                      ? 'rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5'
+                      : idx === 2
+                      ? 'rounded-lg border border-orange-200 bg-orange-50/70 px-2.5 py-1.5'
+                      : 'px-1 py-1';
+                  const badgeCls =
+                    idx === 0
+                      ? 'bg-red-600 text-white'
+                      : idx === 1
+                      ? 'bg-rose-600 text-white'
+                      : idx === 2
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-neutral-200 text-neutral-600';
+
+                  return (
+                    <div key={d.id} className={`flex items-center justify-between gap-2 ${rowCls}`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${badgeCls}`}>
+                          {idx + 1}
+                        </span>
+                        <span className={`truncate text-neutral-900 ${isTop3 ? 'font-bold' : 'font-medium'}`}>
+                          {d.name}
+                        </span>
+                      </div>
+                      <span className={`shrink-0 font-mono text-red-600 ${isTop3 ? 'font-bold' : 'font-semibold'}`}>
+                        {formatVND(-(d.current_balance ?? 0))}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* 4. Productive Members (Surplus Balance) */}
+          {/* 4. Top Đại Gia (Surplus Balance, Top 3 highlighted) */}
           <div className="space-y-1.5">
             <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
-              Thành viên năng suất
+              Top đại gia
             </p>
             {creditors.length === 0 ? (
               <p className="text-xs text-neutral-500">Chưa có</p>
             ) : (
-              <div className="divide-y divide-neutral-100">
-                {creditors.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between py-1">
-                    <span className="font-semibold text-neutral-900">{c.name}</span>
-                    <span className="font-mono font-bold text-emerald-600">
-                      +{formatVND(c.current_balance ?? 0)}
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-1.5">
+                {creditors.map((c, idx) => {
+                  const isTop3 = idx < 3;
+                  const rowCls =
+                    idx === 0
+                      ? 'rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5'
+                      : idx === 1
+                      ? 'rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5'
+                      : idx === 2
+                      ? 'rounded-lg border border-orange-200 bg-orange-50/70 px-2.5 py-1.5'
+                      : 'px-1 py-1';
+                  const badgeCls =
+                    idx === 0
+                      ? 'bg-amber-500 text-white'
+                      : idx === 1
+                      ? 'bg-slate-500 text-white'
+                      : idx === 2
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-neutral-200 text-neutral-600';
+
+                  return (
+                    <div key={c.id} className={`flex items-center justify-between gap-2 ${rowCls}`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${badgeCls}`}>
+                          {idx + 1}
+                        </span>
+                        <span className={`truncate text-neutral-900 ${isTop3 ? 'font-bold' : 'font-medium'}`}>
+                          {c.name}
+                        </span>
+                      </div>
+                      <span className={`shrink-0 font-mono text-emerald-600 ${isTop3 ? 'font-bold' : 'font-semibold'}`}>
+                        +{formatVND(c.current_balance ?? 0)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
