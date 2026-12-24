@@ -487,6 +487,8 @@ export function createPublicRouter(db) {
     'view_bill',
     'save_bill',
     'view_qr',
+    'report_payment',
+    'view_recap',
   ]);
 
   router.post('/analytics/event', async (req, res) => {
@@ -523,6 +525,218 @@ export function createPublicRouter(db) {
     } catch {
       return res.json({ ok: false });
     }
+  });
+
+  // Member reports "Tôi đã chuyển khoản" (creates PENDING report for Admin to approve)
+  router.post('/payment-reports', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const memberId = Number(body.memberId);
+      const amount = Math.round(Number(body.amount));
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : null;
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 64) : null;
+
+      if (!Number.isInteger(memberId) || memberId <= 0) {
+        return res.status(400).json({ error: 'Thiếu thông tin thành viên.' });
+      }
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000_000) {
+        return res.status(400).json({ error: 'Số tiền không hợp lệ.' });
+      }
+
+      const member = await db.get('SELECT id, name FROM members WHERE id = ?', memberId);
+      if (!member) {
+        return res.status(404).json({ error: 'Không tìm thấy thành viên.' });
+      }
+
+      const recentDup = await db.get(
+        `SELECT id FROM payment_reports
+         WHERE member_id = ? AND amount = ? AND status = 'PENDING'
+           AND datetime(created_at) >= datetime('now', '-2 minutes')
+         LIMIT 1`,
+        memberId,
+        amount
+      );
+      if (recentDup) {
+        return res.json({ ok: true, id: recentDup.id, duplicate: true });
+      }
+
+      const r = await db.run(
+        `INSERT INTO payment_reports (member_id, member_name, amount, note, device_id, status)
+         VALUES (?, ?, ?, ?, ?, 'PENDING')`,
+        memberId,
+        member.name,
+        amount,
+        note,
+        deviceId
+      );
+
+      return res.json({ ok: true, id: Number(r.lastInsertRowid) });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || 'Không gửi được báo chuyển khoản.' });
+    }
+  });
+
+  // Personal "Nhìn lại tháng" recap + fun badges for a member
+  router.get('/members/:id/recap', async (req, res) => {
+    const memberId = Number(req.params.id);
+    if (!Number.isInteger(memberId) || memberId <= 0) {
+      return res.status(400).json({ error: 'ID thành viên không hợp lệ.' });
+    }
+
+    const member = await db.get('SELECT id, name, avatar_color, is_active FROM members WHERE id = ?', memberId);
+    if (!member) {
+      return res.status(404).json({ error: 'Không tìm thấy thành viên.' });
+    }
+
+    const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
+    const year = vnNow.getUTCFullYear();
+    const month = vnNow.getUTCMonth() + 1;
+    const pad = (n) => String(n).padStart(2, '0');
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const startDate = `${year}-${pad(month)}-01`;
+    const endDate = `${year}-${pad(month)}-${pad(lastDay)}`;
+    const monthLabel = `Tháng ${month}/${year}`;
+
+    const [activeRows, visitsRow, pendingReportRow] = await Promise.all([
+      db.all(
+        `SELECT
+           m.id,
+           COALESCE((
+             SELECT COUNT(DISTINCT s.id)
+             FROM session_court_attendance a
+             JOIN sessions s ON s.id = a.session_id
+             WHERE a.member_id = m.id AND a.present = 1
+               AND s.is_deleted = 0 AND s.status = 'SETTLED'
+               AND s.play_date >= ? AND s.play_date <= ?
+           ), 0) AS sessions_played,
+           COALESCE((
+             SELECT SUM(a.guest_male_count + a.guest_female_count + a.guest_unspecified_count)
+             FROM session_court_attendance a
+             JOIN sessions s ON s.id = a.session_id
+             WHERE a.member_id = m.id AND a.present = 1
+               AND s.is_deleted = 0 AND s.status = 'SETTLED'
+               AND s.play_date >= ? AND s.play_date <= ?
+           ), 0) AS guests_brought,
+           COALESCE((
+             SELECT SUM(
+               CASE
+                 WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+                 WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+                 ELSE 0
+               END
+             )
+             FROM ledger_entries l
+             LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+             WHERE l.member_id = m.id
+               AND substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?
+           ), 0) AS period_contributed,
+           COALESCE((
+             SELECT SUM(l.member_balance_delta)
+             FROM ledger_entries l
+             WHERE l.member_id = m.id
+           ), 0) AS current_balance
+         FROM members m
+         WHERE m.is_active = 1`,
+        startDate, endDate,
+        startDate, endDate,
+        startDate, endDate
+      ),
+      db.get(
+        `SELECT COUNT(*) AS visits
+         FROM activity_logs
+         WHERE member_id = ? AND action = 'app_open'
+           AND datetime(created_at) >= datetime('now', '-30 days')`,
+        memberId
+      ),
+      db.get(
+        `SELECT COUNT(*) AS cnt FROM payment_reports
+         WHERE member_id = ? AND status = 'PENDING'`,
+        memberId
+      ),
+    ]);
+
+    const normalized = activeRows.map((r) => ({
+      id: Number(r.id),
+      sessionsPlayed: Number(r.sessions_played || 0),
+      guestsBrought: Number(r.guests_brought || 0),
+      periodContributed: Number(r.period_contributed || 0),
+      currentBalance: Number(r.current_balance || 0),
+    }));
+
+    const mine = normalized.find((r) => r.id === memberId) || {
+      id: memberId,
+      sessionsPlayed: 0,
+      guestsBrought: 0,
+      periodContributed: 0,
+      currentBalance: 0,
+    };
+
+    const byAttendance = [...normalized].sort((a, b) => b.sessionsPlayed - a.sessionsPlayed);
+    const byContrib = [...normalized].sort((a, b) => b.periodContributed - a.periodContributed);
+    const attendanceRank =
+      mine.sessionsPlayed > 0 ? byAttendance.findIndex((r) => r.id === memberId) + 1 : null;
+    const contribRank =
+      mine.periodContributed > 0 ? byContrib.findIndex((r) => r.id === memberId) + 1 : null;
+    const visitsLast30d = Number(visitsRow?.visits || 0);
+
+    const badges = [];
+    if (contribRank && contribRank <= 3) {
+      badges.push({
+        id: 'top_spender',
+        label: contribRank === 1 ? 'Top 1 đại gia' : `Top ${contribRank} đại gia`,
+        tone: 'warning',
+        desc: `Đóng quỹ nhiều thứ ${contribRank} tháng này`,
+      });
+    }
+    if (attendanceRank && attendanceRank <= 3) {
+      badges.push({
+        id: 'hardworking',
+        label: attendanceRank === 1 ? 'Top 1 chuyên cần' : `Chăm ra sân #${attendanceRank}`,
+        tone: 'positive',
+        desc: `Đã đánh ${mine.sessionsPlayed} buổi trong ${monthLabel}`,
+      });
+    }
+    if (mine.guestsBrought > 0) {
+      badges.push({
+        id: 'guest_host',
+        label: 'Đầu tàu dẫn khách',
+        tone: 'primary',
+        desc: `Đã dẫn ${mine.guestsBrought} khách giao lưu`,
+      });
+    }
+    if (mine.currentBalance > 0) {
+      badges.push({
+        id: 'positive_balance',
+        label: 'Số dư xanh',
+        tone: 'positive',
+        desc: 'Đang dư tiền quỹ, luôn sẵn sàng ra sân',
+      });
+    }
+    if (visitsLast30d >= 5) {
+      badges.push({
+        id: 'active_viewer',
+        label: 'Hay vào soi quỹ',
+        tone: 'primary',
+        desc: `Đã mở web ${visitsLast30d} lần trong 30 ngày`,
+      });
+    }
+
+    res.json({
+      memberId,
+      name: member.name,
+      avatar_color: member.avatar_color,
+      monthLabel,
+      sessionsPlayed: mine.sessionsPlayed,
+      attendanceRank,
+      contribRank,
+      totalActiveMembers: normalized.length,
+      guestsBrought: mine.guestsBrought,
+      periodContributed: mine.periodContributed,
+      currentBalance: mine.currentBalance,
+      visitsLast30d,
+      pendingReportCount: Number(pendingReportRow?.cnt || 0),
+      badges,
+    });
   });
 
   return router;

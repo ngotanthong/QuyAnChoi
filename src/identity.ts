@@ -12,7 +12,9 @@ export type TrackableAction =
   | 'view_member'
   | 'view_bill'
   | 'save_bill'
-  | 'view_qr';
+  | 'view_qr'
+  | 'report_payment'
+  | 'view_recap';
 
 const DEVICE_ID_KEY = 'qcl_device_id';
 const IDENTITY_KEY = 'qcl_visitor_identity';

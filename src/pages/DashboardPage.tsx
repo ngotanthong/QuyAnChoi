@@ -13,6 +13,11 @@ import {
   Download,
   Copy,
   Check,
+  Sparkles,
+  Send,
+  X,
+  Trophy,
+  Clock,
 } from 'lucide-react';
 import {
   BarChart,
@@ -25,19 +30,52 @@ import {
   Cell,
 } from 'recharts';
 import { api } from '../api';
-import { getCached, setCached } from '../cache';
+import { getCached, invalidateCache, setCached } from '../cache';
 import type { OverviewData } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { formatShortVND, formatVND, formatWeekdayDate, LEDGER_TYPE_META } from '../format';
+import { formatDateTime, formatShortVND, formatVND, formatWeekdayDate, LEDGER_TYPE_META } from '../format';
 import { Amount } from '../components/Amount';
 import { Avatar, Badge, Button, Card, EmptyState, Modal, useToast } from '../components/ui';
-import { trackEvent, type VisitorIdentity } from '../identity';
+import { getDeviceId, trackEvent, type VisitorIdentity } from '../identity';
 
 interface MemberLite {
   id: number;
   name: string;
   avatar_color: string;
   balance: number;
+}
+
+interface PaymentReport {
+  id: number;
+  member_id: number;
+  member_name: string;
+  avatar_color: string;
+  amount: number;
+  note: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  created_at: string;
+}
+
+interface MemberRecap {
+  memberId: number;
+  name: string;
+  avatar_color: string;
+  monthLabel: string;
+  sessionsPlayed: number;
+  attendanceRank: number | null;
+  contribRank: number | null;
+  totalActiveMembers: number;
+  guestsBrought: number;
+  periodContributed: number;
+  currentBalance: number;
+  visitsLast30d: number;
+  pendingReportCount: number;
+  badges: Array<{
+    id: string;
+    label: string;
+    tone: 'primary' | 'positive' | 'negative' | 'warning' | 'neutral';
+    desc: string;
+  }>;
 }
 
 export function DashboardPage({
@@ -76,6 +114,13 @@ export function DashboardPage({
   const [showQrModal, setShowQrModal] = useState(false);
   const [savingQr, setSavingQr] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [reportingPay, setReportingPay] = useState(false);
+  const [hasPendingReport, setHasPendingReport] = useState(false);
+  const [pendingReports, setPendingReports] = useState<PaymentReport[]>([]);
+  const [processingReportId, setProcessingReportId] = useState<number | null>(null);
+  const [showRecapModal, setShowRecapModal] = useState(false);
+  const [recap, setRecap] = useState<MemberRecap | null>(null);
+  const [loadingRecap, setLoadingRecap] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -145,6 +190,110 @@ export function DashboardPage({
       active = false;
     };
   }, [identity?.memberId, isAdmin]);
+
+  // Admin: load pending payment reports queue
+  useEffect(() => {
+    if (!isAdmin) {
+      setPendingReports([]);
+      return;
+    }
+    let active = true;
+    api
+      .get<{ reports: PaymentReport[] }>('/api/admin/payment-reports')
+      .then((res) => {
+        if (!active || !Array.isArray(res.reports)) return;
+        setPendingReports(res.reports.filter((r) => r.status === 'PENDING'));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleReportPayment = async () => {
+    if (!myMember || myDebt <= 0) return;
+    setReportingPay(true);
+    try {
+      const res = await api.post<{ ok: boolean; duplicate?: boolean }>('/api/payment-reports', {
+        memberId: myMember.id,
+        amount: myDebt,
+        deviceId: getDeviceId(),
+      });
+      setHasPendingReport(true);
+      trackEvent('report_payment', myMember.id, { amount: myDebt });
+      toast(
+        res.duplicate
+          ? 'Bạn đã gửi báo chuyển khoản trước đó rồi, Admin đang kiểm tra nhé!'
+          : 'Đã báo chuyển khoản! Chờ Admin duyệt để cập nhật số dư.',
+        'success'
+      );
+      if (isAdmin) {
+        api
+          .get<{ reports: PaymentReport[] }>('/api/admin/payment-reports')
+          .then((r) => setPendingReports((r.reports || []).filter((x) => x.status === 'PENDING')))
+          .catch(() => {});
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Không gửi được báo chuyển khoản.', 'error');
+    } finally {
+      setReportingPay(false);
+    }
+  };
+
+  const handleReviewReport = async (report: PaymentReport, action: 'approve' | 'reject') => {
+    setProcessingReportId(report.id);
+    const prev = pendingReports;
+    setPendingReports((list) => list.filter((r) => r.id !== report.id));
+    toast(action === 'approve' ? 'Đang duyệt & ghi Thu...' : 'Đang từ chối yêu cầu...', 'info');
+    try {
+      await api.post(`/api/admin/payment-reports/${report.id}/${action}`, {});
+      invalidateCache();
+      toast(
+        action === 'approve'
+          ? `Đã duyệt ${formatVND(report.amount)} của ${report.member_name} vào Sổ quỹ!`
+          : `Đã từ chối báo chuyển khoản của ${report.member_name}.`,
+        'success'
+      );
+      api
+        .get<OverviewData>('/api/overview')
+        .then((res) => {
+          setCached('overview', res);
+          setData(res);
+        })
+        .catch(() => {});
+      if (identity?.memberId === report.member_id) {
+        api
+          .get<{ members: MemberLite[] }>('/api/members')
+          .then((res) => {
+            const found = res.members?.find((m) => m.id === report.member_id);
+            if (found) setMyMember(found);
+          })
+          .catch(() => {});
+      }
+    } catch (e: any) {
+      setPendingReports(prev);
+      toast(e?.message || 'Thao tác thất bại.', 'error');
+    } finally {
+      setProcessingReportId(null);
+    }
+  };
+
+  const handleOpenRecap = () => {
+    if (!myMember) return;
+    setShowRecapModal(true);
+    setLoadingRecap(true);
+    trackEvent('view_recap', myMember.id);
+    api
+      .get<MemberRecap>(`/api/members/${myMember.id}/recap`)
+      .then((res) => {
+        setRecap(res);
+        if (res.pendingReportCount > 0) setHasPendingReport(true);
+      })
+      .catch(() => {
+        toast('Không tải được tổng kết tháng.', 'error');
+      })
+      .finally(() => setLoadingRecap(false));
+  };
 
   if (loading) {
     return (
@@ -281,12 +430,108 @@ export function DashboardPage({
                 <span>Đóng tiền ngay ({formatVND(myDebt)})</span>
               </Button>
             )}
+            <Button size="sm" variant="outline" onClick={handleOpenRecap}>
+              <Sparkles className="h-4 w-4 text-warning" />
+              <span>Nhìn lại tháng</span>
+            </Button>
             <Button size="sm" variant="outline" onClick={() => onOpenMember(myMember.id)}>
               <span>Xem chi tiết của tôi</span>
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
+          {hasPendingReport && (
+            <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-warning">
+              <Clock className="h-3.5 w-3.5" /> Bạn đã báo chuyển khoản, đang chờ Admin xác nhận.
+            </p>
+          )}
         </Card>
+      )}
+
+      {/* Personal "Nhìn lại tháng" Recap & Badges Modal */}
+      {myMember && (
+        <Modal
+          open={showRecapModal}
+          onClose={() => setShowRecapModal(false)}
+          title={`Nhìn lại ${recap?.monthLabel || 'tháng này'}`}
+          maxWidth="max-w-md"
+        >
+          {loadingRecap && !recap ? (
+            <div className="space-y-3 py-4">
+              <div className="h-16 animate-pulse rounded-xl bg-muted/60" />
+              <div className="grid grid-cols-2 gap-2.5">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-20 animate-pulse rounded-xl bg-muted/60" />
+                ))}
+              </div>
+            </div>
+          ) : recap ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 rounded-2xl border border-primary/20 bg-accent/40 p-3.5">
+                <Avatar name={recap.name} color={recap.avatar_color} size="lg" />
+                <div className="min-w-0">
+                  <p className="truncate text-base font-bold text-foreground">{recap.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Tổng kết {recap.monthLabel} · {recap.totalActiveMembers} thành viên hoạt động
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-border bg-card p-3">
+                  <p className="text-[11px] text-muted-foreground">Buổi đã đánh</p>
+                  <p className="mt-0.5 text-xl font-extrabold font-mono text-foreground">{recap.sessionsPlayed}</p>
+                  <p className="text-[11px] text-primary">
+                    {recap.attendanceRank ? `Hạng #${recap.attendanceRank} chuyên cần` : 'Chưa ra sân tháng này'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border bg-card p-3">
+                  <p className="text-[11px] text-muted-foreground">Đã đóng tháng này</p>
+                  <p className="mt-0.5 text-base font-extrabold font-mono text-positive">
+                    {formatVND(recap.periodContributed)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {recap.contribRank ? `Hạng #${recap.contribRank} đóng quỹ` : 'Chưa phát sinh'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border bg-card p-3">
+                  <p className="text-[11px] text-muted-foreground">Khách dẫn theo</p>
+                  <p className="mt-0.5 text-xl font-extrabold font-mono text-foreground">{recap.guestsBrought}</p>
+                  <p className="text-[11px] text-muted-foreground">lượt giao lưu</p>
+                </div>
+                <div className="rounded-xl border border-border bg-card p-3">
+                  <p className="text-[11px] text-muted-foreground">Lượt vào soi quỹ</p>
+                  <p className="mt-0.5 text-xl font-extrabold font-mono text-foreground">{recap.visitsLast30d}</p>
+                  <p className="text-[11px] text-muted-foreground">30 ngày gần nhất</p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  <Trophy className="h-3.5 w-3.5 text-warning" /> Huy hiệu của bạn
+                </h3>
+                {recap.badges.length === 0 ? (
+                  <p className="rounded-xl bg-muted/40 py-4 text-center text-xs text-muted-foreground">
+                    Ra sân thêm vài buổi nữa để mở khoá huy hiệu nhé!
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {recap.badges.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <Badge tone={b.tone}>{b.label}</Badge>
+                          <p className="mt-1 text-[11px] text-muted-foreground">{b.desc}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </Modal>
       )}
 
       {/* VietQR Modal for Quick Payment */}
@@ -328,12 +573,78 @@ export function DashboardPage({
                 </button>
               </div>
             </div>
-            <Button className="w-full" onClick={handleSaveQr} disabled={savingQr}>
-              <Download className="h-4 w-4" />
-              <span>{savingQr ? 'Đang tải QR...' : 'Lưu ảnh QR'}</span>
-            </Button>
+            <div className="space-y-2">
+              <Button className="w-full" onClick={handleSaveQr} disabled={savingQr}>
+                <Download className="h-4 w-4" />
+                <span>{savingQr ? 'Đang tải QR...' : 'Lưu ảnh QR'}</span>
+              </Button>
+              <Button
+                variant={hasPendingReport ? 'outline' : 'positive'}
+                className="w-full"
+                onClick={handleReportPayment}
+                disabled={reportingPay}
+              >
+                <Send className="h-4 w-4" />
+                <span>
+                  {reportingPay
+                    ? 'Đang gửi báo...'
+                    : hasPendingReport
+                      ? 'Đã báo chuyển khoản (Chờ Admin duyệt)'
+                      : 'Tôi đã chuyển khoản'}
+                </span>
+              </Button>
+            </div>
           </div>
         </Modal>
+      )}
+
+      {/* Admin Queue: Pending Payment Reports */}
+      {isAdmin && pendingReports.length > 0 && (
+        <Card className="border-warning/40 bg-warning-soft/40 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-foreground">
+              <Clock className="h-4 w-4 text-warning" />
+              <span>Chờ duyệt chuyển khoản ({pendingReports.length})</span>
+            </h2>
+          </div>
+          <div className="space-y-2">
+            {pendingReports.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Avatar name={r.member_name} color={r.avatar_color} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-foreground">{r.member_name}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      <span className="font-mono font-bold text-positive">{formatVND(r.amount)}</span> ·{' '}
+                      {formatDateTime(r.created_at)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="positive"
+                    disabled={processingReportId === r.id}
+                    onClick={() => handleReviewReport(r, 'approve')}
+                  >
+                    <Check className="h-3.5 w-3.5" /> Duyệt
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={processingReportId === r.id}
+                    onClick={() => handleReviewReport(r, 'reject')}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       {/* KPI Cards */}

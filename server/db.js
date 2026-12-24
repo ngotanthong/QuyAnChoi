@@ -99,6 +99,7 @@ export async function createDatabase(customFilePath = null) {
     try {
       await db.get('SELECT is_deleted FROM sessions LIMIT 1');
       await db.get('SELECT id FROM activity_logs LIMIT 1');
+      await db.get('SELECT id FROM payment_reports LIMIT 1');
       return db;
     } catch {
       // Schema not yet initialized or missing column/table -> run full migrate
@@ -334,6 +335,22 @@ async function migrate(db) {
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS payment_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      member_name TEXT,
+      amount INTEGER NOT NULL CHECK(amount > 0),
+      note TEXT,
+      device_id TEXT,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      ledger_entry_id INTEGER,
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+      FOREIGN KEY (ledger_entry_id) REFERENCES ledger_entries(id)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_ledger_member ON ledger_entries(member_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_session ON ledger_entries(session_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_occurred ON ledger_entries(occurred_at);
@@ -344,6 +361,7 @@ async function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at);
     CREATE INDEX IF NOT EXISTS idx_activity_member ON activity_logs(member_id);
     CREATE INDEX IF NOT EXISTS idx_activity_device ON activity_logs(device_id);
+    CREATE INDEX IF NOT EXISTS idx_payment_reports_status ON payment_reports(status, created_at);
 
     CREATE TRIGGER IF NOT EXISTS trg_ledger_no_update
     BEFORE UPDATE ON ledger_entries

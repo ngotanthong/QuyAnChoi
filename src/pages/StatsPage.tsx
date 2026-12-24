@@ -85,6 +85,8 @@ const ACTION_LABELS: Record<string, string> = {
   view_bill: 'Mở bill tổng hợp',
   save_bill: 'Tải/sao chép bill',
   view_qr: 'Xem mã QR',
+  report_payment: 'Báo đã chuyển khoản',
+  view_recap: 'Xem nhìn lại tháng',
 };
 
 const TAB_NAMES: Record<string, string> = {

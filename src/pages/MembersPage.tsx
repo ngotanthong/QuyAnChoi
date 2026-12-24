@@ -11,9 +11,11 @@ import {
   Copy,
   Check,
   QrCode,
+  Send,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
+import { getDeviceId, trackEvent } from '../identity';
 import type { BankInfo, Gender, LedgerEntry, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatDateTime, formatVND, LEDGER_TYPE_META } from '../format';
@@ -371,6 +373,8 @@ function MemberDetailModal({
   const [historyLoading, setHistoryLoading] = useState(!getCached(memberCacheKey));
   const [copied, setCopied] = useState<string | null>(null);
   const [savingQr, setSavingQr] = useState(false);
+  const [reportingPay, setReportingPay] = useState(false);
+  const [reportedPay, setReportedPay] = useState(false);
 
   useEffect(() => {
     const cached = getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey);
@@ -458,6 +462,30 @@ function MemberDetailModal({
     }
   };
 
+  const handleReportPayment = async () => {
+    if (absAmount <= 0) return;
+    setReportingPay(true);
+    try {
+      const res = await api.post<{ ok: boolean; duplicate?: boolean }>('/api/payment-reports', {
+        memberId: member.id,
+        amount: absAmount,
+        deviceId: getDeviceId(),
+      });
+      setReportedPay(true);
+      trackEvent('report_payment', member.id, { amount: absAmount, source: 'members_modal' });
+      toast(
+        res.duplicate
+          ? 'Bạn đã gửi báo chuyển khoản trước đó rồi, Admin đang kiểm tra nhé!'
+          : 'Đã báo chuyển khoản! Chờ Admin duyệt để cập nhật số dư.',
+        'success'
+      );
+    } catch (e: any) {
+      toast(e?.message || 'Không gửi được báo chuyển khoản.', 'error');
+    } finally {
+      setReportingPay(false);
+    }
+  };
+
   return (
     <Modal
       open
@@ -531,6 +559,19 @@ function MemberDetailModal({
 
                 <Button variant="outline" className="w-full" onClick={handleSaveQr} disabled={savingQr}>
                   <Download className="h-4 w-4" /> {savingQr ? 'Đang tải QR...' : 'Lưu QR'}
+                </Button>
+                <Button
+                  variant={reportedPay ? 'outline' : 'positive'}
+                  className="w-full"
+                  onClick={handleReportPayment}
+                  disabled={reportingPay}
+                >
+                  <Send className="h-4 w-4" />{' '}
+                  {reportingPay
+                    ? 'Đang gửi báo...'
+                    : reportedPay
+                      ? 'Đã báo chuyển khoản (Chờ duyệt)'
+                      : 'Tôi đã chuyển khoản'}
                 </Button>
               </>
             )}

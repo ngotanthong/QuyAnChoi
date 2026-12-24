@@ -1173,5 +1173,134 @@ export function createAdminRouter(db) {
     });
   });
 
+  // Payment reports queue ("Tôi đã chuyển khoản") — Admin only
+  router.get('/payment-reports', requireAdmin(db), async (_req, res) => {
+    const rows = await db.all(`
+      SELECT
+        pr.*,
+        COALESCE(m.name, pr.member_name, 'Thành viên') AS display_name,
+        COALESCE(m.avatar_color, '#2563eb') AS avatar_color
+      FROM payment_reports pr
+      LEFT JOIN members m ON m.id = pr.member_id
+      ORDER BY
+        CASE WHEN pr.status = 'PENDING' THEN 0 ELSE 1 END ASC,
+        pr.id DESC
+      LIMIT 40
+    `);
+    res.json({
+      reports: rows.map((r) => ({
+        id: Number(r.id),
+        member_id: Number(r.member_id),
+        member_name: r.display_name,
+        avatar_color: r.avatar_color,
+        amount: Number(r.amount),
+        note: r.note,
+        status: r.status,
+        ledger_entry_id: r.ledger_entry_id ? Number(r.ledger_entry_id) : null,
+        reviewed_by: r.reviewed_by,
+        reviewed_at: r.reviewed_at,
+        created_at: r.created_at,
+      })),
+      pendingCount: rows.filter((r) => r.status === 'PENDING').length,
+    });
+  });
+
+  router.post('/payment-reports/:id/approve', requireAdmin(db), async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID không hợp lệ.' });
+    }
+    const actor = req.admin.display_name || req.admin.username;
+    try {
+      const result = await withTransaction(db, async (tx) => {
+        const report = await tx.get('SELECT * FROM payment_reports WHERE id = ?', id);
+        if (!report) {
+          throw new Error('Không tìm thấy yêu cầu.');
+        }
+        if (report.status !== 'PENDING') {
+          throw new Error('Yêu cầu này đã được xử lý trước đó.');
+        }
+        const member = await tx.get('SELECT id, name FROM members WHERE id = ?', report.member_id);
+        if (!member) {
+          throw new Error('Thành viên không còn tồn tại.');
+        }
+        const desc = report.note
+          ? `Nộp Quỹ (${report.note})`
+          : 'Nộp Quỹ (duyệt từ báo chuyển khoản)';
+
+        const { entry } = await insertLedgerEntry(tx, {
+          entryType: 'FUND_CONTRIBUTION',
+          memberId: report.member_id,
+          amount: Number(report.amount),
+          fundCashDelta: Number(report.amount),
+          memberBalanceDelta: Number(report.amount),
+          paymentMethod: 'TRANSFER',
+          description: desc,
+          createdBy: actor,
+        });
+
+        await tx.run(
+          `UPDATE payment_reports
+           SET status = 'APPROVED', ledger_entry_id = ?, reviewed_by = ?, reviewed_at = datetime('now')
+           WHERE id = ?`,
+          entry.id,
+          actor,
+          id
+        );
+
+        await writeAuditLog(tx, {
+          action: 'PAYMENT_REPORT_APPROVE',
+          entityType: 'payment_report',
+          entityId: id,
+          actor,
+          after: { memberId: report.member_id, amount: report.amount, ledgerEntryId: entry.id },
+          ip: getClientIp(req),
+        });
+
+        return { entry };
+      });
+      res.json({ ok: true, entry: result.entry });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || 'Không thể duyệt yêu cầu.' });
+    }
+  });
+
+  router.post('/payment-reports/:id/reject', requireAdmin(db), async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'ID không hợp lệ.' });
+    }
+    const actor = req.admin.display_name || req.admin.username;
+    try {
+      await withTransaction(db, async (tx) => {
+        const report = await tx.get('SELECT * FROM payment_reports WHERE id = ?', id);
+        if (!report) {
+          throw new Error('Không tìm thấy yêu cầu.');
+        }
+        if (report.status !== 'PENDING') {
+          throw new Error('Yêu cầu này đã được xử lý trước đó.');
+        }
+        await tx.run(
+          `UPDATE payment_reports
+           SET status = 'REJECTED', reviewed_by = ?, reviewed_at = datetime('now')
+           WHERE id = ?`,
+          actor,
+          id
+        );
+        await writeAuditLog(tx, {
+          action: 'PAYMENT_REPORT_REJECT',
+          entityType: 'payment_report',
+          entityId: id,
+          actor,
+          after: { memberId: report.member_id, amount: report.amount },
+          ip: getClientIp(req),
+        });
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err?.message || 'Không thể từ chối yêu cầu.' });
+    }
+  });
+
   return router;
 }
