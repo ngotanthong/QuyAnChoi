@@ -390,6 +390,7 @@ function AppShell() {
             {activeTab === 'dashboard' && (
               <DashboardPage
                 identity={identity}
+                blockPopups={showSplash || showIdentityModal || !identity}
                 onNavigate={(t) => navigate(t as NavTab)}
                 onOpenSession={openSession}
                 onOpenMember={openMember}

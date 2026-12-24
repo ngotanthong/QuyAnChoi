@@ -123,12 +123,14 @@ function saveClaimedBadges(memberId: number, ids: string[]): void {
 
 export function DashboardPage({
   identity,
+  blockPopups = false,
   onNavigate,
   onOpenSession,
   onOpenMember,
   onQuickAction,
 }: {
   identity?: VisitorIdentity | null;
+  blockPopups?: boolean;
   onNavigate: (tab: string) => void;
   onOpenSession: (id: number) => void;
   onOpenMember: (id: number) => void;
@@ -256,9 +258,11 @@ export function DashboardPage({
   }, [identity?.memberId, isAdmin]);
 
   // Fetch auto-generated Wrapped Summaries (week, month, 6m, 12m) & auto-open unseen cards
+  // ONLY after the visitor has chosen their identity and splash/identity modals are closed.
   useEffect(() => {
+    if (!identity || blockPopups) return;
     let active = true;
-    const url = identity?.memberId
+    const url = identity.memberId
       ? `/api/stats/wrapped-summaries?memberId=${identity.memberId}`
       : '/api/stats/wrapped-summaries';
     api
@@ -276,7 +280,7 @@ export function DashboardPage({
     return () => {
       active = false;
     };
-  }, [identity?.memberId]);
+  }, [identity, blockPopups]);
 
   const handleClaimBadges = () => {
     if (!identity?.memberId || newBadgesToClaim.length === 0) {
@@ -594,7 +598,7 @@ export function DashboardPage({
       {/* New Badge Celebration / Claim Modal */}
       {myMember && newBadgesToClaim.length > 0 && (
         <Modal
-          open={showCelebrateModal}
+          open={showCelebrateModal && !blockPopups}
           onClose={() => setShowCelebrateModal(false)}
           title="Chúc mừng bạn! 🎉"
           maxWidth="max-w-sm"
@@ -929,7 +933,7 @@ export function DashboardPage({
 
       {/* Auto-generated Wrapped Summary Carousel (Tuần / Tháng / 6T / 12T) */}
       <WrappedSummaryModal
-        open={showWrappedModal && !showCelebrateModal}
+        open={showWrappedModal && !showCelebrateModal && !blockPopups}
         cards={wrappedCards}
         onClose={() => {
           setShowWrappedModal(false);
