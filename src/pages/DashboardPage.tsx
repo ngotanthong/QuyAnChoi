@@ -199,8 +199,8 @@ export function DashboardPage({
                   {netMemberBalance > 0
                     ? '(Quỹ đang nợ TV)'
                     : netMemberBalance < 0
-                    ? '(TV đang nợ quỹ)'
-                    : '(Cân bằng)'}
+                      ? '(TV đang nợ quỹ)'
+                      : '(Cân bằng)'}
                 </p>
               </div>
               <button

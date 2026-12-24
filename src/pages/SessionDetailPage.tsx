@@ -1187,11 +1187,22 @@ export function SessionDetailPage({
         members={activeMembers}
         defaults={defaults}
         editing={editingExpense}
+        onOptimisticSave={(optimisticExp, isEdit) => {
+          setShowExpenseModal(false);
+          applyOptimistic((prev) => ({
+            ...prev,
+            expenses: isEdit
+              ? prev.expenses.map((e) => (e.id === optimisticExp.id ? optimisticExp : e))
+              : [...prev.expenses, optimisticExp],
+          }));
+        }}
         onSaved={(updated) => {
           setData(updated);
-          setShowExpenseModal(false);
+          setCached(cacheKey, updated);
+          invalidateCache('sessions:');
           toast(editingExpense ? 'Đã cập nhật khoản chi' : 'Đã thêm khoản chi', 'success');
         }}
+        onError={() => load()}
       />
 
       <DrinkModal
@@ -1201,11 +1212,30 @@ export function SessionDetailPage({
         members={activeMembers}
         defaults={defaults}
         drinkExpenses={expenses.filter((e) => e.category === 'DRINK')}
+        onOptimisticSave={(optimisticDrink, newDrinkExpense) => {
+          setShowDrinkModal(false);
+          applyOptimistic((prev) => {
+            const nextExpenses = newDrinkExpense
+              ? [...prev.expenses, newDrinkExpense]
+              : prev.expenses.map((e) =>
+                  e.id === optimisticDrink.expense_id
+                    ? { ...e, amount: e.amount + optimisticDrink.amount }
+                    : e
+                );
+            return {
+              ...prev,
+              expenses: nextExpenses,
+              drinkItems: [...prev.drinkItems, optimisticDrink],
+            };
+          });
+        }}
         onSaved={(updated) => {
           setData(updated);
-          setShowDrinkModal(false);
-          toast('Đã thêm nước uống (tự đồng bộ vào khoản chi nước)', 'success');
+          setCached(cacheKey, updated);
+          invalidateCache('sessions:');
+          toast('Đã thêm nước uống', 'success');
         }}
+        onError={() => load()}
       />
 
       {/* Confirm Settle Modal */}
@@ -1642,7 +1672,9 @@ function ExpenseModal({
   members,
   defaults,
   editing,
+  onOptimisticSave,
   onSaved,
+  onError,
 }: {
   open: boolean;
   onClose: () => void;
@@ -1650,7 +1682,9 @@ function ExpenseModal({
   members: Member[];
   defaults: DefaultsConfig;
   editing: SessionExpense | null;
+  onOptimisticSave: (exp: SessionExpense, isEdit: boolean) => void;
   onSaved: (data: SessionDetailData) => void;
+  onError: () => void;
 }) {
   const { toast } = useToast();
   const [category, setCategory] = useState<ExpenseCategory>('COURT');
@@ -1705,43 +1739,70 @@ function ExpenseModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const intAmount = Math.round(Number(amount.replace(/[^\d]/g, '')));
     if (!Number.isFinite(intAmount) || intAmount < 0) {
       toast('Số tiền không hợp lệ', 'error');
       return;
     }
-    setSaving(true);
-    toast('Đang lưu khoản chi...', 'info');
-    try {
-      const allocation_config: Record<string, any> = {};
-      if (category === 'OTHER') {
-        if (allocationRule === 'SPECIFIC_MEMBER') allocation_config.member_id = Number(targetMemberId);
-        if (allocationRule === 'EQUAL_CUSTOM') allocation_config.member_ids = customMemberIds;
-      }
-      const derivedTitle = CATEGORY_META[category].label;
-      const payload = {
-        category,
-        title: derivedTitle,
-        amount: intAmount,
-        payer_type: payerType,
-        payer_member_id: payerType === 'MEMBER' ? Number(payerMemberId) : null,
-        allocation_rule: category === 'OTHER' ? allocationRule : undefined,
-        allocation_config,
-        note: note.trim() || null,
-      };
-      const res = editing
-        ? await api.put<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses/${editing.id}`, payload)
-        : await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses`, payload);
-      invalidateCache(`session:${sessionId}`);
-      invalidateCache('sessions:');
-      onSaved(res);
-    } catch (err: any) {
-      toast(err.message || 'Không lưu được khoản chi', 'error');
-    } finally {
-      setSaving(false);
+    const allocation_config: Record<string, any> = {};
+    if (category === 'OTHER') {
+      if (allocationRule === 'SPECIFIC_MEMBER') allocation_config.member_id = Number(targetMemberId);
+      if (allocationRule === 'EQUAL_CUSTOM') allocation_config.member_ids = customMemberIds;
     }
+    const derivedTitle = CATEGORY_META[category].label;
+    const rule: AllocationRule =
+      category === 'OTHER'
+        ? allocationRule
+        : category === 'COURT'
+        ? 'EQUAL_PLAYERS'
+        : category === 'SHUTTLE'
+        ? 'SHUTTLE_RULE'
+        : category === 'FOOD'
+        ? 'EQUAL_FOOD'
+        : 'DRINK_BY_ITEM';
+    const payerId = payerType === 'MEMBER' ? Number(payerMemberId) : null;
+    const payerName = payerId ? members.find((m) => m.id === payerId)?.name || null : null;
+
+    const optimisticExp: SessionExpense = {
+      id: editing ? editing.id : -Date.now(),
+      session_id: sessionId,
+      category,
+      title: derivedTitle,
+      amount: intAmount,
+      payer_type: payerType,
+      payer_member_id: payerId,
+      payer_member_name: payerName,
+      allocation_rule: rule,
+      allocation_config_json: JSON.stringify(allocation_config),
+      note: note.trim() || null,
+    };
+
+    const payload = {
+      category,
+      title: derivedTitle,
+      amount: intAmount,
+      payer_type: payerType,
+      payer_member_id: payerId,
+      allocation_rule: category === 'OTHER' ? allocationRule : undefined,
+      allocation_config,
+      note: note.trim() || null,
+    };
+
+    // Instant 0ms close + optimistic UI update; sync to server in background
+    onOptimisticSave(optimisticExp, Boolean(editing));
+
+    const req = editing
+      ? api.put<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses/${editing.id}`, payload)
+      : api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/expenses`, payload);
+
+    req
+      .then((res) => onSaved(res))
+      .catch((err: any) => {
+        toast(err.message || 'Không lưu được khoản chi', 'error');
+        onError();
+      });
   };
 
   return (
@@ -1908,7 +1969,9 @@ function DrinkModal({
   members,
   defaults,
   drinkExpenses,
+  onOptimisticSave,
   onSaved,
+  onError,
 }: {
   open: boolean;
   onClose: () => void;
@@ -1916,7 +1979,9 @@ function DrinkModal({
   members: Member[];
   defaults: DefaultsConfig;
   drinkExpenses: SessionExpense[];
+  onOptimisticSave: (drink: any, newDrinkExp: SessionExpense | null) => void;
   onSaved: (data: SessionDetailData) => void;
+  onError: () => void;
 }) {
   const { toast } = useToast();
   const catalog = defaults.drink_catalog?.length
@@ -1945,29 +2010,63 @@ function DrinkModal({
     }
   }, [open, members]);
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberId) return toast('Chọn thành viên uống nước', 'error');
-    setSaving(true);
-    toast('Đang lưu nước uống...', 'info');
-    try {
-      const res = await api.post<SessionDetailData>(`/api/admin/sessions/${sessionId}/drinks`, {
-        expense_id: drinkExpenses[0]?.id || null,
-        member_id: Number(memberId),
+
+    const mId = Number(memberId);
+    const qty = Number(quantity);
+    const price = Math.round(Number(unitPrice.replace(/[^\d]/g, '') || 0));
+    const lineAmount = qty * price;
+    const existingExp = drinkExpenses[0] || null;
+    const tempExpId = existingExp ? existingExp.id : -Date.now();
+    const payerId = payerType === 'MEMBER' ? Number(payerMemberId) : null;
+
+    const newDrinkExp: SessionExpense | null = existingExp
+      ? null
+      : {
+          id: tempExpId,
+          session_id: sessionId,
+          category: 'DRINK',
+          title: 'Nước uống',
+          amount: lineAmount,
+          payer_type: payerType,
+          payer_member_id: payerId,
+          payer_member_name: payerId ? members.find((m) => m.id === payerId)?.name || null : null,
+          allocation_rule: 'DRINK_BY_ITEM',
+          allocation_config_json: '{}',
+        };
+
+    const optimisticDrink = {
+      id: -Date.now() - 1,
+      session_id: sessionId,
+      expense_id: tempExpId,
+      member_id: mId,
+      member_name: members.find((m) => m.id === mId)?.name || '',
+      drink_name: drinkName.trim(),
+      quantity: qty,
+      unit_price: price,
+      amount: lineAmount,
+      recorded_at: new Date().toISOString(),
+    };
+
+    onOptimisticSave(optimisticDrink, newDrinkExp);
+
+    api
+      .post<SessionDetailData>(`/api/admin/sessions/${sessionId}/drinks`, {
+        expense_id: existingExp?.id || null,
+        member_id: mId,
         drink_name: drinkName.trim(),
-        quantity: Number(quantity),
-        unit_price: Math.round(Number(unitPrice)),
+        quantity: qty,
+        unit_price: price,
         payer_type: payerType,
-        payer_member_id: payerType === 'MEMBER' ? Number(payerMemberId) : null,
+        payer_member_id: payerId,
+      })
+      .then((res) => onSaved(res))
+      .catch((err: any) => {
+        toast(err.message || 'Không lưu được nước uống', 'error');
+        onError();
       });
-      invalidateCache(`session:${sessionId}`);
-      invalidateCache('sessions:');
-      onSaved(res);
-    } catch (err: any) {
-      toast(err.message, 'error');
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (

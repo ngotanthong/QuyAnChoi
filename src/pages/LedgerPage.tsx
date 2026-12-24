@@ -423,8 +423,30 @@ export function LedgerPage({
         presetKind={presetKind}
         presetMemberId={presetMemberId}
         presetAmount={presetAmount}
-        onSaved={() => {
+        onOptimisticSave={(optimisticEntry) => {
           setShowModal(false);
+          setEntries((prev) => [optimisticEntry, ...prev].slice(0, PAGE_SIZE));
+          setTotal((t: number) => t + 1);
+          setSummary((prev) => ({
+            ...prev,
+            fundCashBalance: prev.fundCashBalance + optimisticEntry.fund_cash_delta,
+            netFundEquity: prev.netFundEquity + (optimisticEntry.fund_cash_delta - optimisticEntry.member_balance_delta),
+          }));
+          if (optimisticEntry.member_id && optimisticEntry.member_balance_delta !== 0) {
+            setMembers((prev) =>
+              prev.map((m) =>
+                m.id === optimisticEntry.member_id
+                  ? { ...m, balance: (m.balance ?? 0) + optimisticEntry.member_balance_delta }
+                  : m
+              )
+            );
+          }
+        }}
+        onSaved={() => {
+          invalidateCache();
+          load();
+        }}
+        onError={() => {
           load();
         }}
       />
@@ -433,8 +455,41 @@ export function LedgerPage({
         open={showBatchModal}
         onClose={() => setShowBatchModal(false)}
         members={members}
-        onSaved={() => {
+        onOptimisticSave={(memberIds, amountPer, desc, method) => {
           setShowBatchModal(false);
+          const nowIso = new Date().toISOString();
+          const newEntries: LedgerEntry[] = memberIds.map((mId, idx) => ({
+            id: -Date.now() - idx,
+            code: '...',
+            entry_type: 'FUND_CONTRIBUTION',
+            member_id: mId,
+            member_name: members.find((m) => m.id === mId)?.name || '',
+            amount: amountPer,
+            fund_cash_delta: amountPer,
+            member_balance_delta: amountPer,
+            payment_method: method,
+            description: desc,
+            occurred_at: nowIso,
+            created_at: nowIso,
+          }));
+          setEntries((prev) => [...newEntries, ...prev].slice(0, PAGE_SIZE));
+          setTotal((t: number) => t + memberIds.length);
+          const totalDelta = memberIds.length * amountPer;
+          setSummary((prev) => ({
+            ...prev,
+            fundCashBalance: prev.fundCashBalance + totalDelta,
+          }));
+          setMembers((prev) =>
+            prev.map((m) =>
+              memberIds.includes(m.id) ? { ...m, balance: (m.balance ?? 0) + amountPer } : m
+            )
+          );
+        }}
+        onSaved={() => {
+          invalidateCache();
+          load();
+        }}
+        onError={() => {
           load();
         }}
       />
@@ -479,7 +534,9 @@ function CreateLedgerModal({
   presetKind,
   presetMemberId,
   presetAmount,
+  onOptimisticSave,
   onSaved,
+  onError,
 }: {
   open: boolean;
   onClose: () => void;
@@ -487,7 +544,9 @@ function CreateLedgerModal({
   presetKind: SimpleKind;
   presetMemberId?: number;
   presetAmount?: number;
+  onOptimisticSave: (entry: LedgerEntry) => void;
   onSaved: () => void;
+  onError: () => void;
 }) {
   const { toast } = useToast();
   const [kind, setKind] = useState<SimpleKind>('THU');
@@ -524,7 +583,7 @@ function CreateLedgerModal({
     return 'FUND_DIRECT_EXPENSE';
   };
 
-  const submit = async (e: React.FormEvent, confirmDuplicate = false) => {
+  const submit = (e: React.FormEvent, confirmDuplicate = false) => {
     e.preventDefault();
     const cleaned = amount.replace(/[^\d]/g, '');
     const intAmount = Math.round(Number(cleaned));
@@ -532,39 +591,79 @@ function CreateLedgerModal({
       return toast('Số tiền phải lớn hơn 0', 'error');
     }
     const entryType = resolveEntryType();
-    setSaving(true);
-    toast('Đang ghi vào sổ quỹ...', 'info');
-    try {
-      const payload: Record<string, any> = {
-        entry_type: entryType,
-        member_id: memberId ? Number(memberId) : null,
-        amount: intAmount,
-        payment_method: entryType === 'MEMBER_ADVANCE' ? 'INTERNAL' : paymentMethod,
-        reference_code: referenceCode.trim() || null,
-        description: description.trim() || (kind === 'THU' ? 'Nộp Quỹ' : 'Chi quỹ'),
-        idempotency_key: idempotencyKey,
-        confirm_duplicate: confirmDuplicate,
-      };
+    const mId = memberId ? Number(memberId) : null;
+    const method = entryType === 'MEMBER_ADVANCE' ? 'INTERNAL' : paymentMethod;
+    const finalDesc = description.trim() || (kind === 'THU' ? 'Nộp Quỹ' : 'Chi quỹ');
 
-      const res = await api.post('/api/admin/ledger', payload);
-      invalidateCache();
-      if (res.warnings?.length) {
-        toast(res.warnings[0], 'info');
-      } else {
-        toast(kind === 'THU' ? 'Đã ghi khoản Thu vào sổ quỹ!' : 'Đã ghi khoản Chi vào sổ quỹ!', 'success');
-      }
-      onSaved();
-    } catch (err: any) {
-      if (err instanceof ApiError && err.status === 409 && err.data?.duplicate) {
-        if (window.confirm(err.message)) {
-          return submit(e, true);
-        }
-      } else {
-        toast(err.message || 'Không ghi nhận được giao dịch', 'error');
-      }
-    } finally {
-      setSaving(false);
+    let fundCashDelta = 0;
+    let memberBalanceDelta = 0;
+    if (entryType === 'FUND_CONTRIBUTION') {
+      fundCashDelta = intAmount;
+      memberBalanceDelta = intAmount;
+    } else if (entryType === 'MEMBER_REFUND') {
+      fundCashDelta = -intAmount;
+      memberBalanceDelta = -intAmount;
+    } else if (entryType === 'MEMBER_ADVANCE') {
+      fundCashDelta = 0;
+      memberBalanceDelta = intAmount;
+    } else if (entryType === 'FUND_DIRECT_EXPENSE') {
+      fundCashDelta = -intAmount;
+    } else if (entryType === 'FUND_INCOME_OTHER') {
+      fundCashDelta = intAmount;
     }
+
+    const nowIso = new Date().toISOString();
+    const optimisticEntry: LedgerEntry = {
+      id: -Date.now(),
+      code: '...',
+      entry_type: entryType,
+      member_id: mId,
+      member_name: mId ? members.find((m) => m.id === mId)?.name || '' : null,
+      amount: intAmount,
+      fund_cash_delta: fundCashDelta,
+      member_balance_delta: memberBalanceDelta,
+      payment_method: method,
+      reference_code: referenceCode.trim() || null,
+      description: finalDesc,
+      occurred_at: nowIso,
+      created_at: nowIso,
+    };
+
+    const payload: Record<string, any> = {
+      entry_type: entryType,
+      member_id: mId,
+      amount: intAmount,
+      payment_method: method,
+      reference_code: referenceCode.trim() || null,
+      description: finalDesc,
+      idempotency_key: idempotencyKey,
+      confirm_duplicate: confirmDuplicate,
+    };
+
+    // Instant 0ms close + optimistic UI; sync to Turso in background
+    onOptimisticSave(optimisticEntry);
+    toast(kind === 'THU' ? 'Đã ghi khoản Thu (đang đồng bộ...)' : 'Đã ghi khoản Chi (đang đồng bộ...)', 'info');
+
+    api
+      .post('/api/admin/ledger', payload)
+      .then((res) => {
+        if (res.warnings?.length) {
+          toast(res.warnings[0], 'info');
+        } else {
+          toast(kind === 'THU' ? 'Đã lưu khoản Thu vào sổ quỹ!' : 'Đã lưu khoản Chi vào sổ quỹ!', 'success');
+        }
+        onSaved();
+      })
+      .catch((err: any) => {
+        if (err instanceof ApiError && err.status === 409 && err.data?.duplicate) {
+          if (window.confirm(err.message)) {
+            return submit(e, true);
+          }
+        } else {
+          toast(err.message || 'Không ghi nhận được giao dịch', 'error');
+        }
+        onError();
+      });
   };
 
   return (
@@ -691,12 +790,16 @@ function BatchContributionModal({
   open,
   onClose,
   members,
+  onOptimisticSave,
   onSaved,
+  onError,
 }: {
   open: boolean;
   onClose: () => void;
   members: Member[];
+  onOptimisticSave: (memberIds: number[], amountPer: number, desc: string, method: 'TRANSFER' | 'CASH') => void;
   onSaved: () => void;
+  onError: () => void;
 }) {
   const { toast } = useToast();
   const activeMembers = members.filter((m) => m.is_active === 1);
@@ -727,7 +830,7 @@ function BatchContributionModal({
   const intAmount = Math.round(Number(amount.replace(/[^\d]/g, '') || 0));
   const totalAmount = selectedIds.length * intAmount;
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedIds.length === 0) {
       return toast('Chọn ít nhất 1 thành viên', 'error');
@@ -735,24 +838,29 @@ function BatchContributionModal({
     if (intAmount <= 0) {
       return toast('Số tiền mỗi người phải lớn hơn 0', 'error');
     }
-    setSaving(true);
-    toast(`Đang ghi thu quỹ cho ${selectedIds.length} thành viên...`, 'info');
-    try {
-      const res = await api.post<{ count: number; totalAmount: number }>('/api/admin/ledger/batch', {
-        member_ids: selectedIds,
+    const finalDesc = description.trim() || 'Nộp Quỹ';
+    const idsSnapshot = [...selectedIds];
+
+    // Instant 0ms close + optimistic UI; sync to Turso in background
+    onOptimisticSave(idsSnapshot, intAmount, finalDesc, paymentMethod);
+    toast(`Đang đồng bộ thu quỹ cho ${idsSnapshot.length} người...`, 'info');
+
+    api
+      .post<{ count: number; totalAmount: number }>('/api/admin/ledger/batch', {
+        member_ids: idsSnapshot,
         amount: intAmount,
         payment_method: paymentMethod,
-        description: description.trim() || 'Nộp Quỹ',
+        description: finalDesc,
         idempotency_key: idempotencyKey,
+      })
+      .then((res) => {
+        toast(`Đã thu quỹ cho ${res.count} người (${formatVND(res.totalAmount)})`, 'success');
+        onSaved();
+      })
+      .catch((err: any) => {
+        toast(err.message || 'Không ghi nhận được thu quỹ hàng loạt', 'error');
+        onError();
       });
-      invalidateCache();
-      toast(`Đã thu quỹ cho ${res.count} người (${formatVND(res.totalAmount)})`, 'success');
-      onSaved();
-    } catch (err: any) {
-      toast(err.message || 'Không ghi nhận được thu quỹ hàng loạt', 'error');
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (

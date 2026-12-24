@@ -64,7 +64,7 @@ function AppShell() {
   } | null>(null);
   const [clubName, setClubName] = useState(() => getCached<any>('overview')?.clubInfo?.name || 'Đập hụt');
   const [apiBusy, setApiBusy] = useState(false);
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState(() => !getCached('overview'));
   const [noelMode, setNoelMode] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('qcl_noel');
@@ -88,10 +88,11 @@ function AppShell() {
 
   useEffect(() => {
     let active = true;
-    const minWait = new Promise((r) => setTimeout(r, 750));
+    const hasCache = Boolean(getCached('overview'));
+    const minWait = hasCache ? Promise.resolve() : new Promise((r) => setTimeout(r, 600));
     const maxWait = setTimeout(() => {
       if (active) setShowSplash(false);
-    }, 1800);
+    }, 1500);
 
     // Prefetch all main tabs in parallel on startup so switching tabs is instant
     const overviewPromise = api

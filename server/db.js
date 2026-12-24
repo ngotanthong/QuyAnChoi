@@ -93,6 +93,17 @@ export async function createDatabase(customFilePath = null) {
     },
   };
 
+  // Fast-path for remote Turso serverless cold starts:
+  // If schema is already initialized (is_deleted exists), skip heavy multi-statement DDL.
+  if (db.isRemote) {
+    try {
+      await db.get('SELECT is_deleted FROM sessions LIMIT 1');
+      return db;
+    } catch {
+      // Schema not yet initialized or missing column -> run full migrate
+    }
+  }
+
   await migrate(db);
   return db;
 }

@@ -225,6 +225,7 @@ export function MembersPage({
       {selectedId && (
         <MemberDetailModal
           memberId={selectedId}
+          initialMember={members.find((m) => m.id === selectedId) || null}
           bankInfo={bankInfo}
           onClose={() => setSelectedId(null)}
           onEdit={(m) => {
@@ -345,12 +346,14 @@ function MemberFormModal({
 
 function MemberDetailModal({
   memberId,
+  initialMember,
   bankInfo,
   onClose,
   onEdit,
   onQuickLedger,
 }: {
   memberId: number;
+  initialMember: Member | null;
   bankInfo: BankInfo;
   onClose: () => void;
   onEdit: (m: Member) => void;
@@ -359,23 +362,34 @@ function MemberDetailModal({
   const { isAdmin } = useAuth();
   const { toast } = useToast();
   const memberCacheKey = `member:${memberId}`;
-  const [data, setData] = useState<{ member: Member; ledger: LedgerEntry[] } | null>(() =>
-    getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey)
-  );
+  const [data, setData] = useState<{ member: Member; ledger: LedgerEntry[] } | null>(() => {
+    const cached = getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey);
+    if (cached) return cached;
+    if (initialMember) return { member: initialMember, ledger: [] };
+    return null;
+  });
+  const [historyLoading, setHistoryLoading] = useState(!getCached(memberCacheKey));
   const [copied, setCopied] = useState<string | null>(null);
   const [savingQr, setSavingQr] = useState(false);
 
   useEffect(() => {
     const cached = getCached<{ member: Member; ledger: LedgerEntry[] }>(memberCacheKey);
-    if (cached) setData(cached);
+    if (cached) {
+      setData(cached);
+      setHistoryLoading(false);
+    } else if (initialMember) {
+      setData({ member: initialMember, ledger: [] });
+      setHistoryLoading(true);
+    }
     api
       .get<{ member: Member; ledger: LedgerEntry[] }>(`/api/members/${memberId}`)
       .then((res) => {
         setData(res);
         setCached(memberCacheKey, res);
       })
-      .catch(() => {});
-  }, [memberId, memberCacheKey]);
+      .catch(() => {})
+      .finally(() => setHistoryLoading(false));
+  }, [memberId, memberCacheKey, initialMember]);
 
   if (!data) {
     return (
@@ -544,7 +558,11 @@ function MemberDetailModal({
           <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Lịch sử giao dịch tài khoản ({ledger.length})
           </h4>
-          {ledger.length === 0 ? (
+          {historyLoading && ledger.length === 0 ? (
+            <p className="rounded-lg bg-muted/40 py-6 text-center text-xs text-muted-foreground">
+              Đang đồng bộ lịch sử...
+            </p>
+          ) : ledger.length === 0 ? (
             <p className="rounded-lg bg-muted/40 py-6 text-center text-xs text-muted-foreground">
               Chưa có phát sinh nào.
             </p>
