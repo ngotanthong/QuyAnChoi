@@ -33,46 +33,36 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
   const scale = 2;
   const pad = 22;
 
-  const expRows = expenses.length > 0 ? expenses.length : 1;
-  const memberRows = billLines.length > 0 ? billLines.length : 1;
   const debtorRowH = (idx: number) => (idx < 3 ? 30 : 24);
-  const debtorSectionHeight =
-    debtors.length > 0
-      ? 42 + debtors.reduce((s, _, i) => s + debtorRowH(i), 0) + 12
-      : 48;
-  const creditorSectionHeight =
-    creditors.length > 0
-      ? 42 + creditors.reduce((s, _, i) => s + debtorRowH(i), 0) + 12
-      : 48;
+  const maxHeight =
+    200 +
+    Math.max(1, expenses.length) * 24 +
+    Math.max(1, billLines.length) * 30 +
+    debtors.reduce((s, _, i) => s + debtorRowH(i), 24) +
+    creditors.reduce((s, _, i) => s + debtorRowH(i), 24) +
+    120;
 
-  const height =
-    96 + // header
-    48 + expRows * 24 + 36 + // expenses section
-    48 + memberRows * 30 + 16 + // members section
-    debtorSectionHeight + // debtors section
-    creditorSectionHeight + // top đại gia section
-    48; // footer
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext('2d')!;
+  const tempCanvas = document.createElement('canvas');
+  tempCanvas.width = width * scale;
+  tempCanvas.height = maxHeight * scale;
+  const ctx = tempCanvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, width, maxHeight);
 
   ctx.fillStyle = '#2563eb';
   ctx.fillRect(0, 0, width, 6);
 
-  let y = 28;
+  // 28px clean breathing room below the 6px top accent bar
+  let y = 34;
   ctx.textBaseline = 'top';
 
   ctx.fillStyle = '#111827';
   ctx.font = '700 17px Inter, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(`BILL ${session.title.toUpperCase()}`, width / 2, y);
-  y += 24;
+  y += 26;
 
   ctx.fillStyle = '#6b7280';
   ctx.font = '500 12px Inter, -apple-system, sans-serif';
@@ -83,7 +73,7 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     session.shuttle_male_x2 ? 'Nam x2' : '',
   ].filter(Boolean);
   ctx.fillText(metaParts.join(' · '), width / 2, y);
-  y += 26;
+  y += 24;
 
   const drawDashedLine = (yy: number) => {
     ctx.save();
@@ -315,16 +305,35 @@ export async function renderBillBlob(data: SessionDetailData): Promise<Blob> {
     });
   }
 
-  y += 6;
+  y += 8;
   drawDashedLine(y);
-  y += 14;
+  y += 16;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9ca3af';
   ctx.font = '500 11px Inter, -apple-system, sans-serif';
   ctx.fillText('Quỹ Cầu Lông của Đập hụt · ngotanthong', width / 2, y);
+  y += 12;
+
+  // Symmetric 28px bottom padding (matches 28px below top accent bar)
+  const finalHeight = Math.ceil(y + 28);
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = width * scale;
+  outCanvas.height = finalHeight * scale;
+  const outCtx = outCanvas.getContext('2d')!;
+  outCtx.drawImage(
+    tempCanvas,
+    0,
+    0,
+    width * scale,
+    finalHeight * scale,
+    0,
+    0,
+    width * scale,
+    finalHeight * scale
+  );
 
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
+    outCanvas.toBlob((blob) => {
       if (blob) resolve(blob);
       else reject(new Error('Không tạo được ảnh Bill'));
     }, 'image/png');
