@@ -94,13 +94,14 @@ export async function createDatabase(customFilePath = null) {
   };
 
   // Fast-path for remote Turso serverless cold starts:
-  // If schema is already initialized (is_deleted exists), skip heavy multi-statement DDL.
+  // If schema is already initialized (sessions.is_deleted and activity_logs exist), skip heavy multi-statement DDL.
   if (db.isRemote) {
     try {
       await db.get('SELECT is_deleted FROM sessions LIMIT 1');
+      await db.get('SELECT id FROM activity_logs LIMIT 1');
       return db;
     } catch {
-      // Schema not yet initialized or missing column -> run full migrate
+      // Schema not yet initialized or missing column/table -> run full migrate
     }
   }
 
@@ -321,6 +322,18 @@ async function migrate(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device_id TEXT NOT NULL,
+      member_id INTEGER,
+      member_name TEXT,
+      action TEXT NOT NULL,
+      target_id TEXT,
+      meta_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_ledger_member ON ledger_entries(member_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_session ON ledger_entries(session_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_occurred ON ledger_entries(occurred_at);
@@ -328,6 +341,9 @@ async function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_sessions_date ON sessions(play_date);
     CREATE INDEX IF NOT EXISTS idx_expenses_session ON session_expenses(session_id);
     CREATE INDEX IF NOT EXISTS idx_drinks_session ON session_drink_items(session_id);
+    CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_activity_member ON activity_logs(member_id);
+    CREATE INDEX IF NOT EXISTS idx_activity_device ON activity_logs(device_id);
 
     CREATE TRIGGER IF NOT EXISTS trg_ledger_no_update
     BEFORE UPDATE ON ledger_entries

@@ -1088,5 +1088,90 @@ export function createAdminRouter(db) {
     res.send(csv);
   });
 
+  router.get('/analytics', requireAdmin(db), async (_req, res) => {
+    const [totalsRow, topVisitors, recentLogs] = await Promise.all([
+      db.get(`
+        SELECT
+          SUM(CASE WHEN action = 'app_open' AND date(created_at, '+7 hours') = date('now', '+7 hours') THEN 1 ELSE 0 END) AS visits_today,
+          SUM(CASE WHEN action = 'app_open' AND datetime(created_at) >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS visits_week,
+          SUM(CASE WHEN action = 'app_open' AND datetime(created_at) >= datetime('now', '-30 days') THEN 1 ELSE 0 END) AS visits_month,
+          SUM(CASE WHEN action = 'app_open' THEN 1 ELSE 0 END) AS visits_all,
+          COUNT(DISTINCT CASE WHEN datetime(created_at) >= datetime('now', '-30 days') THEN device_id END) AS unique_devices_month,
+          COUNT(DISTINCT CASE WHEN datetime(created_at) >= datetime('now', '-30 days') AND member_id IS NOT NULL THEN member_id END) AS unique_members_month
+        FROM activity_logs
+      `),
+      db.all(`
+        SELECT
+          a.member_id,
+          COALESCE(m.name, MAX(a.member_name), 'Khách') AS name,
+          COALESCE(m.avatar_color, '#64748b') AS avatar_color,
+          SUM(CASE WHEN a.action = 'app_open' THEN 1 ELSE 0 END) AS visits_count,
+          COUNT(*) AS actions_count,
+          MAX(a.created_at) AS last_seen_at
+        FROM activity_logs a
+        LEFT JOIN members m ON m.id = a.member_id
+        WHERE datetime(a.created_at) >= datetime('now', '-30 days')
+          AND a.member_id IS NOT NULL
+        GROUP BY a.member_id
+        ORDER BY visits_count DESC, actions_count DESC, last_seen_at DESC
+        LIMIT 10
+      `),
+      db.all(`
+        SELECT
+          a.id,
+          a.device_id,
+          a.member_id,
+          COALESCE(m.name, a.member_name, 'Khách') AS member_name,
+          COALESCE(m.avatar_color, '#64748b') AS avatar_color,
+          a.action,
+          a.target_id,
+          a.meta_json,
+          a.created_at
+        FROM activity_logs a
+        LEFT JOIN members m ON m.id = a.member_id
+        ORDER BY a.id DESC
+        LIMIT 40
+      `),
+    ]);
+
+    res.json({
+      totals: {
+        visitsToday: Number(totalsRow?.visits_today || 0),
+        visitsWeek: Number(totalsRow?.visits_week || 0),
+        visitsMonth: Number(totalsRow?.visits_month || 0),
+        visitsAll: Number(totalsRow?.visits_all || 0),
+        uniqueDevicesMonth: Number(totalsRow?.unique_devices_month || 0),
+        uniqueMembersMonth: Number(totalsRow?.unique_members_month || 0),
+      },
+      topVisitors: topVisitors.map((v) => ({
+        member_id: Number(v.member_id),
+        name: v.name,
+        avatar_color: v.avatar_color,
+        visits_count: Number(v.visits_count || 0),
+        actions_count: Number(v.actions_count || 0),
+        last_seen_at: v.last_seen_at,
+      })),
+      recentLogs: recentLogs.map((l) => {
+        let meta = null;
+        if (l.meta_json) {
+          try {
+            meta = JSON.parse(l.meta_json);
+          } catch {}
+        }
+        return {
+          id: Number(l.id),
+          device_id: l.device_id,
+          member_id: l.member_id ? Number(l.member_id) : null,
+          member_name: l.member_name,
+          avatar_color: l.avatar_color,
+          action: l.action,
+          target_id: l.target_id,
+          meta,
+          created_at: l.created_at,
+        };
+      }),
+    });
+  });
+
   return router;
 }

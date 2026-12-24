@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   CalendarDays,
@@ -11,11 +11,14 @@ import {
   Lock,
   ShieldCheck,
   Snowflake,
+  UserRound,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { Card, ToastProvider } from './components/ui';
 import { NoelSnowfall, WelcomeSplashOverlay } from './components/SeasonalDecor';
+import { IdentityModal } from './components/IdentityModal';
+import { getVisitorIdentity, setVisitorIdentity, trackEvent, type VisitorIdentity } from './identity';
 import { api, subscribeApiBusy } from './api';
 import { getCached, setCached } from './cache';
 
@@ -65,6 +68,12 @@ function AppShell() {
   const [clubName, setClubName] = useState(() => getCached<any>('overview')?.clubInfo?.name || 'Đập hụt');
   const [apiBusy, setApiBusy] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [identity, setIdentity] = useState<VisitorIdentity | null>(() => getVisitorIdentity());
+  const [identityMembers, setIdentityMembers] = useState<any[]>(() =>
+    getCached<any[]>(isAdmin ? 'members:admin' : 'members:public') || getCached<any[]>('members:public') || []
+  );
+  const [showIdentityModal, setShowIdentityModal] = useState(false);
+  const appOpenLoggedRef = useRef(false);
   const [noelMode, setNoelMode] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('qcl_noel');
@@ -118,6 +127,9 @@ function AppShell() {
       api.get(isAdmin ? '/api/admin/members' : '/api/members').then((res) => {
         setCached(isAdmin ? 'members:admin' : 'members:public', res.members);
         if (!isAdmin) setCached('members:public', res.members);
+        if (active && Array.isArray(res.members)) {
+          setIdentityMembers(res.members);
+        }
       }),
       api.get('/api/ledger?limit=10&offset=0').then((res) => setCached('ledger:default', res)),
       api.get('/api/stats?months=6').then((res) => setCached('stats', res)),
@@ -131,21 +143,44 @@ function AppShell() {
     };
   }, [isAdmin]);
 
+  useEffect(() => {
+    if (!appOpenLoggedRef.current) {
+      appOpenLoggedRef.current = true;
+      trackEvent('app_open');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showSplash && !identity && identityMembers.length > 0) {
+      setShowIdentityModal(true);
+    }
+  }, [showSplash, identity, identityMembers.length]);
+
+  const handleSelectIdentity = (next: VisitorIdentity) => {
+    setVisitorIdentity(next);
+    setIdentity(next);
+    setShowIdentityModal(false);
+    trackEvent('identity_set', next.memberId ?? 'guest', { isGuest: next.isGuest });
+  };
+
   const navigate = (tab: NavTab) => {
     setActiveTab(tab);
     if (tab !== 'sessions') setSelectedSessionId(null);
+    trackEvent('view_tab', tab);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const openSession = (id: number) => {
     setSelectedSessionId(id);
     setActiveTab('sessions');
+    trackEvent('view_session', id);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const openMember = (id: number) => {
     setExternalMemberId(id);
     setActiveTab('members');
+    trackEvent('view_member', id);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
@@ -176,6 +211,14 @@ function AppShell() {
   return (
     <div className="flex min-h-dvh bg-background text-foreground">
       <WelcomeSplashOverlay visible={showSplash} />
+      <IdentityModal
+        open={showIdentityModal}
+        members={identityMembers}
+        currentIdentity={identity}
+        onSelect={handleSelectIdentity}
+        onClose={() => setShowIdentityModal(false)}
+        allowDismiss={Boolean(identity)}
+      />
       <NoelSnowfall enabled={noelMode} />
 
       {/* Desktop Sidebar (ZFlow sidebar tokens) */}
@@ -227,6 +270,16 @@ function AppShell() {
         </nav>
 
         <div className="space-y-2 border-t border-sidebar-border p-3">
+          {identity && (
+            <button
+              onClick={() => setShowIdentityModal(true)}
+              className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+              title="Đổi người đang xem"
+            >
+              <span className="truncate">Đang xem: {identity.memberName}</span>
+              <UserRound className="h-4 w-4 shrink-0 text-primary" />
+            </button>
+          )}
           <button
             onClick={toggleNoel}
             className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
@@ -267,7 +320,20 @@ function AppShell() {
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold text-foreground sm:text-lg">{pageTitle}</h1>
               <p className="text-[11px] text-muted-foreground md:hidden truncate">
-                {clubName} · {isAdmin ? 'Admin' : 'Xem công khai'}
+                {clubName} ·{' '}
+                {identity ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowIdentityModal(true)}
+                    className="font-medium text-primary hover:underline cursor-pointer"
+                  >
+                    {identity.memberName}
+                  </button>
+                ) : isAdmin ? (
+                  'Admin'
+                ) : (
+                  'Xem công khai'
+                )}
               </p>
             </div>
           </div>

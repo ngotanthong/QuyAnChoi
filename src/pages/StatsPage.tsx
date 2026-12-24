@@ -12,10 +12,11 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react';
+import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
-import { CATEGORY_META, formatShortVND, formatVND } from '../format';
+import { useAuth } from '../context/AuthContext';
+import { CATEGORY_META, formatDateTime, formatShortVND, formatVND } from '../format';
 import { Amount } from '../components/Amount';
 import { Avatar, Card, EmptyState } from '../components/ui';
 import type { ExpenseCategory } from '../types';
@@ -75,10 +76,65 @@ const CHART_COLORS: Record<ExpenseCategory, string> = {
   OTHER: '#64748b',
 };
 
+const ACTION_LABELS: Record<string, string> = {
+  app_open: 'Mở ứng dụng',
+  identity_set: 'Chọn danh tính',
+  view_tab: 'Chuyển tab',
+  view_session: 'Xem buổi đánh',
+  view_member: 'Xem thành viên',
+  view_bill: 'Mở bill tổng hợp',
+  save_bill: 'Tải/sao chép bill',
+  view_qr: 'Xem mã QR',
+};
+
+const TAB_NAMES: Record<string, string> = {
+  dashboard: 'Tổng quan',
+  sessions: 'Buổi đánh',
+  members: 'Thành viên',
+  ledger: 'Sổ quỹ',
+  stats: 'Thống kê',
+  settings: 'Cài đặt',
+  auth: 'Đăng nhập Admin',
+};
+
+interface AdminAnalyticsData {
+  totals: {
+    visitsToday: number;
+    visitsWeek: number;
+    visitsMonth: number;
+    visitsAll: number;
+    uniqueDevicesMonth: number;
+    uniqueMembersMonth: number;
+  };
+  topVisitors: Array<{
+    member_id: number;
+    name: string;
+    avatar_color: string;
+    visits_count: number;
+    actions_count: number;
+    last_seen_at: string;
+  }>;
+  recentLogs: Array<{
+    id: number;
+    device_id: string;
+    member_id: number | null;
+    member_name: string;
+    avatar_color: string;
+    action: string;
+    target_id: string | null;
+    meta: Record<string, any> | null;
+    created_at: string;
+  }>;
+}
+
 export function StatsPage() {
+  const { isAdmin } = useAuth();
   const cached = getCached<StatsData>('stats');
   const [data, setData] = useState<StatsData | null>(cached);
   const [loading, setLoading] = useState(!cached);
+  const [analytics, setAnalytics] = useState<AdminAnalyticsData | null>(() =>
+    isAdmin ? getCached<AdminAnalyticsData>('admin:analytics') : null
+  );
 
   const [period, setPeriod] = useState<'month' | 'week'>('month');
   const [offset, setOffset] = useState(0);
@@ -111,6 +167,17 @@ export function StatsPage() {
       })
       .catch(() => {});
   }, [period, offset]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api
+      .get<AdminAnalyticsData>('/api/admin/analytics')
+      .then((res) => {
+        setCached('admin:analytics', res);
+        setAnalytics(res);
+      })
+      .catch(() => {});
+  }, [isAdmin]);
 
   if (loading) {
     return (
@@ -489,6 +556,123 @@ export function StatsPage() {
           )}
         </Card>
       </div>
+
+      {/* Admin-only Visitor & Activity Analytics */}
+      {isAdmin && analytics && (
+        <div className="space-y-4 pt-2">
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 text-primary" />
+            <h2 className="text-sm font-bold text-foreground">
+              Thống kê lượt truy cập <span className="text-xs font-normal text-muted-foreground">(Chỉ Admin xem)</span>
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Card className="p-3.5">
+              <p className="text-xs text-muted-foreground">Hôm nay</p>
+              <p className="mt-1 text-xl font-bold font-mono text-foreground">{analytics.totals.visitsToday}</p>
+              <p className="text-[11px] text-muted-foreground">lượt mở web</p>
+            </Card>
+            <Card className="p-3.5">
+              <p className="text-xs text-muted-foreground">7 ngày qua</p>
+              <p className="mt-1 text-xl font-bold font-mono text-foreground">{analytics.totals.visitsWeek}</p>
+              <p className="text-[11px] text-muted-foreground">lượt mở web</p>
+            </Card>
+            <Card className="p-3.5">
+              <p className="text-xs text-muted-foreground">30 ngày qua</p>
+              <p className="mt-1 text-xl font-bold font-mono text-primary">{analytics.totals.visitsMonth}</p>
+              <p className="text-[11px] text-muted-foreground">
+                {analytics.totals.uniqueMembersMonth} TV · {analytics.totals.uniqueDevicesMonth} thiết bị
+              </p>
+            </Card>
+            <Card className="p-3.5">
+              <p className="text-xs text-muted-foreground">Tổng cộng</p>
+              <p className="mt-1 text-xl font-bold font-mono text-foreground">{analytics.totals.visitsAll}</p>
+              <p className="text-[11px] text-muted-foreground">lượt mở web</p>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card className="p-4">
+              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <Eye className="h-4 w-4 text-primary" /> Top hay vào web (30 ngày)
+              </h3>
+              {analytics.topVisitors.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">Chưa có dữ liệu truy cập.</p>
+              ) : (
+                <div className="space-y-2">
+                  {analytics.topVisitors.map((v, idx) => (
+                    <div
+                      key={v.member_id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary font-mono text-[11px] font-bold text-muted-foreground">
+                          {idx + 1}
+                        </span>
+                        <Avatar name={v.name} color={v.avatar_color} size="sm" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-foreground">{v.name}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Gần nhất: {formatDateTime(v.last_seen_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-sm font-bold text-primary">{v.visits_count} lượt</p>
+                        <p className="text-[11px] text-muted-foreground">{v.actions_count} thao tác</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            <Card className="p-4">
+              <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <Activity className="h-4 w-4 text-primary" /> Hoạt động gần đây
+              </h3>
+              {analytics.recentLogs.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">Chưa có lịch sử thao tác.</p>
+              ) : (
+                <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+                  {analytics.recentLogs.map((l) => {
+                    const label = ACTION_LABELS[l.action] || l.action;
+                    const detail =
+                      l.action === 'view_tab' && l.target_id
+                        ? TAB_NAMES[l.target_id] || l.target_id
+                        : l.action === 'view_session' && l.target_id
+                          ? `Buổi #${l.target_id}`
+                          : l.action === 'view_member' && l.target_id
+                            ? `TV #${l.target_id}`
+                            : '';
+                    return (
+                      <div
+                        key={l.id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2.5 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Avatar name={l.member_name} color={l.avatar_color} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-foreground">
+                              <span className="font-semibold">{l.member_name}</span>{' '}
+                              <span className="text-muted-foreground">{label}</span>
+                              {detail ? <span className="font-medium text-primary"> · {detail}</span> : null}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                          {formatDateTime(l.created_at)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

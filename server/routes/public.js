@@ -478,5 +478,52 @@ export function createPublicRouter(db) {
     });
   });
 
+  const ALLOWED_ACTIVITY_ACTIONS = new Set([
+    'app_open',
+    'identity_set',
+    'view_tab',
+    'view_session',
+    'view_member',
+    'view_bill',
+    'save_bill',
+    'view_qr',
+  ]);
+
+  router.post('/analytics/event', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 64) : '';
+      const action = typeof body.action === 'string' ? body.action.trim().slice(0, 40) : '';
+      if (!deviceId || !ALLOWED_ACTIVITY_ACTIONS.has(action)) {
+        return res.status(400).json({ ok: false });
+      }
+      const memberIdNum = Number(body.memberId);
+      const memberId = Number.isInteger(memberIdNum) && memberIdNum > 0 ? memberIdNum : null;
+      const memberName = typeof body.memberName === 'string' ? body.memberName.trim().slice(0, 80) : null;
+      const targetId = body.targetId !== undefined && body.targetId !== null
+        ? String(body.targetId).trim().slice(0, 80)
+        : null;
+      let metaJson = null;
+      if (body.meta && typeof body.meta === 'object') {
+        const s = JSON.stringify(body.meta);
+        if (s.length <= 500) metaJson = s;
+      }
+
+      await db.run(
+        `INSERT INTO activity_logs (device_id, member_id, member_name, action, target_id, meta_json)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        deviceId,
+        memberId,
+        memberName,
+        action,
+        targetId,
+        metaJson
+      );
+      return res.json({ ok: true });
+    } catch {
+      return res.json({ ok: false });
+    }
+  });
+
   return router;
 }
