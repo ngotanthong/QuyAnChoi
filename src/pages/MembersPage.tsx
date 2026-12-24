@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import { getCached, invalidateCache, setCached } from '../cache';
-import { getDeviceId, trackEvent } from '../identity';
+import { getDeviceId, getVisitorIdentity, trackEvent } from '../identity';
 import type { BankInfo, Gender, LedgerEntry, Member } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatDate, formatDateTime, formatVND, LEDGER_TYPE_META } from '../format';
@@ -404,6 +404,7 @@ function MemberDetailModal({
   }
 
   const { member, ledger } = data;
+  const isSelf = getVisitorIdentity()?.memberId === member.id;
   const bal = member.balance || 0;
   const hasBank = Boolean(bankInfo.bank_bin && bankInfo.account_number);
   const absAmount = Math.max(0, Math.round(Math.abs(bal)));
@@ -463,7 +464,7 @@ function MemberDetailModal({
   };
 
   const handleReportPayment = async () => {
-    if (absAmount <= 0) return;
+    if (!isSelf || absAmount <= 0) return;
     setReportingPay(true);
     try {
       const res = await api.post<{ ok: boolean; duplicate?: boolean }>('/api/payment-reports', {
@@ -560,19 +561,21 @@ function MemberDetailModal({
                 <Button variant="outline" className="w-full" onClick={handleSaveQr} disabled={savingQr}>
                   <Download className="h-4 w-4" /> {savingQr ? 'Đang tải QR...' : 'Lưu QR'}
                 </Button>
-                <Button
-                  variant={reportedPay ? 'outline' : 'positive'}
-                  className="w-full"
-                  onClick={handleReportPayment}
-                  disabled={reportingPay}
-                >
-                  <Send className="h-4 w-4" />{' '}
-                  {reportingPay
-                    ? 'Đang gửi báo...'
-                    : reportedPay
-                      ? 'Đã báo chuyển khoản (Chờ duyệt)'
-                      : 'Tôi đã chuyển khoản'}
-                </Button>
+                {isSelf && (
+                  <Button
+                    variant={reportedPay ? 'outline' : 'positive'}
+                    className="w-full"
+                    onClick={handleReportPayment}
+                    disabled={reportingPay}
+                  >
+                    <Send className="h-4 w-4" />{' '}
+                    {reportingPay
+                      ? 'Đang gửi báo...'
+                      : reportedPay
+                        ? 'Đã báo chuyển khoản (Chờ duyệt)'
+                        : 'Tôi đã chuyển khoản'}
+                  </Button>
+                )}
               </>
             )}
           </div>
