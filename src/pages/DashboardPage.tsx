@@ -8,7 +8,6 @@ import {
   Users,
   ChevronRight,
   AlertTriangle,
-  CheckCircle2,
   BookOpenText,
 } from 'lucide-react';
 import {
@@ -72,8 +71,8 @@ export function DashboardPage({
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          {[1, 2, 3].map((i) => (
             <Card key={i} className="h-24 animate-pulse bg-muted/50" />
           ))}
         </div>
@@ -97,7 +96,7 @@ export function DashboardPage({
   return (
     <div className="space-y-5">
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Card className="col-span-2 border-primary/25 bg-accent/40 p-4 lg:col-span-1">
           <div className="flex items-center justify-between text-xs font-medium text-accent-foreground">
             <span>Tiền thực tế quỹ</span>
@@ -134,19 +133,6 @@ export function DashboardPage({
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             {summary.creditorsCount} thành viên dương số dư
-          </p>
-        </Card>
-
-        <Card className="col-span-2 p-4 lg:col-span-1">
-          <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-            <span>Tài sản ròng quỹ</span>
-            <CheckCircle2 className="h-4 w-4 text-primary" />
-          </div>
-          <div className="mt-2 text-xl font-bold">
-            <Amount value={summary.netFundEquity} colored={summary.netFundEquity < 0} />
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            = Thực tế + Phải thu − Phải trả
           </p>
         </Card>
       </div>

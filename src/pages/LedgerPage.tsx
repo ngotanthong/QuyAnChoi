@@ -156,18 +156,12 @@ export function LedgerPage({
   return (
     <div className="space-y-4">
       {/* Compact Fund Cash Summary */}
-      <div className="grid grid-cols-2 gap-3">
-        <Card className="border-primary/25 bg-accent/30 p-3.5">
-          <div className="flex items-center gap-1.5 text-xs text-accent-foreground">
-            <Wallet className="h-3.5 w-3.5" /> Tiền thực tế quỹ
-          </div>
-          <Amount value={summary.fundCashBalance} colored={summary.fundCashBalance < 0} className="mt-1 block text-lg font-bold" />
-        </Card>
-        <Card className="p-3.5">
-          <p className="text-xs text-muted-foreground">Tài sản ròng quỹ</p>
-          <Amount value={summary.netFundEquity} colored={summary.netFundEquity < 0} className="mt-1 block text-lg font-bold" />
-        </Card>
-      </div>
+      <Card className="border-primary/25 bg-accent/30 p-3.5">
+        <div className="flex items-center gap-1.5 text-xs text-accent-foreground">
+          <Wallet className="h-3.5 w-3.5" /> Tiền thực tế quỹ
+        </div>
+        <Amount value={summary.fundCashBalance} colored={summary.fundCashBalance < 0} className="mt-1 block text-lg font-bold" />
+      </Card>
 
       {/* Simple Thu / Chi / Batch buttons for Admin */}
       {isAdmin && (

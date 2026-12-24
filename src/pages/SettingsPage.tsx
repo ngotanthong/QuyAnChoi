@@ -185,7 +185,7 @@ export function SettingsPage({ onLoggedOut }: { onLoggedOut: () => void }) {
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Kiểm tra lúc {formatDateTime(integrity.checkedAt)} · Quỹ thực tế: <Amount value={integrity.fundCashBalance} /> · Tài sản ròng: <Amount value={integrity.netFundEquity} />
+            Kiểm tra lúc {formatDateTime(integrity.checkedAt)} · Quỹ thực tế: <Amount value={integrity.fundCashBalance} />
           </p>
         </Card>
       )}
