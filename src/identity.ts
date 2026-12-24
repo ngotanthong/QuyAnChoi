@@ -15,7 +15,9 @@ export type TrackableAction =
   | 'view_qr'
   | 'report_payment'
   | 'view_recap'
-  | 'claim_badge';
+  | 'claim_badge'
+  | 'view_summary'
+  | 'share_summary';
 
 const DEVICE_ID_KEY = 'qcl_device_id';
 const IDENTITY_KEY = 'qcl_visitor_identity';

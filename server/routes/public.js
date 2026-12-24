@@ -542,6 +542,259 @@ export function createPublicRouter(db) {
     });
   });
 
+  // Auto-generated Wrapped Summary cards (week, month, 6m, 12m)
+  router.get('/stats/wrapped-summaries', async (req, res) => {
+    const memberIdNum = Number(req.query.memberId);
+    const memberId = Number.isInteger(memberIdNum) && memberIdNum > 0 ? memberIdNum : null;
+
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const toISO = (d) => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+    const fmtDM = (d) => `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}`;
+
+    const year = vnNow.getUTCFullYear();
+    const month = vnNow.getUTCMonth(); // 0-indexed
+
+    const getWeekRange = (offsetWeeks) => {
+      const day = vnNow.getUTCDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      const mon = new Date(Date.UTC(year, month, vnNow.getUTCDate() + diffToMon + offsetWeeks * 7));
+      const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
+      return {
+        key: `week:${toISO(mon)}`,
+        startDate: toISO(mon),
+        endDate: toISO(sun),
+        label: `Tuần ${fmtDM(mon)} – ${fmtDM(sun)}`,
+      };
+    };
+
+    const getMonthRange = (offsetMonths) => {
+      const first = new Date(Date.UTC(year, month + offsetMonths, 1));
+      const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+      const m = first.getUTCMonth() + 1;
+      const y = first.getUTCFullYear();
+      return {
+        key: `month:${y}-${pad2(m)}`,
+        startDate: toISO(first),
+        endDate: toISO(last),
+        label: `Tháng ${m}/${y}`,
+      };
+    };
+
+    const getHalfYearRange = (offsetHalf) => {
+      const curHalf = month < 6 ? 0 : 1;
+      const totalHalf = year * 2 + curHalf + offsetHalf;
+      const y = Math.floor(totalHalf / 2);
+      const h = totalHalf % 2;
+      const startMonth = h === 0 ? 0 : 6;
+      const endMonth = h === 0 ? 5 : 11;
+      const first = new Date(Date.UTC(y, startMonth, 1));
+      const last = new Date(Date.UTC(y, endMonth + 1, 0));
+      return {
+        key: `6m:${y}-H${h + 1}`,
+        startDate: toISO(first),
+        endDate: toISO(last),
+        label: h === 0 ? `6 tháng đầu năm ${y}` : `6 tháng cuối năm ${y}`,
+      };
+    };
+
+    const getYearRange = (offsetYears) => {
+      const y = year + offsetYears;
+      return {
+        key: `12m:${y}`,
+        startDate: `${y}-01-01`,
+        endDate: `${y}-12-31`,
+        label: `Năm ${y}`,
+      };
+    };
+
+    const computePeriodCard = async (period, badge, range) => {
+      const { key, startDate, endDate, label } = range;
+      const [sessionTotals, contribRow, topAttendRows, topContribRows, clubRow] = await Promise.all([
+        db.get(
+          `SELECT
+             COUNT(DISTINCT s.id) AS sessions_count,
+             COALESCE((
+               SELECT SUM(1 + a.guest_male_count + a.guest_female_count + a.guest_unspecified_count)
+               FROM session_court_attendance a
+               JOIN sessions ss ON ss.id = a.session_id
+               WHERE a.present = 1 AND ss.is_deleted = 0 AND ss.status = 'SETTLED'
+                 AND ss.play_date >= ? AND ss.play_date <= ?
+             ), 0) AS total_players,
+             COALESCE((
+               SELECT SUM(e.amount)
+               FROM session_expenses e
+               JOIN sessions ss ON ss.id = e.session_id
+               WHERE ss.is_deleted = 0 AND ss.status = 'SETTLED'
+                 AND ss.play_date >= ? AND ss.play_date <= ?
+             ), 0) AS total_expense
+           FROM sessions s
+           WHERE s.is_deleted = 0 AND s.status = 'SETTLED'
+             AND s.play_date >= ? AND s.play_date <= ?`,
+          startDate, endDate,
+          startDate, endDate,
+          startDate, endDate
+        ),
+        db.get(
+          `SELECT COALESCE(SUM(
+             CASE
+               WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+               WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+               ELSE 0
+             END
+           ), 0) AS total_contributed
+           FROM ledger_entries l
+           LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+           WHERE substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?`,
+          startDate, endDate
+        ),
+        db.all(
+          `SELECT m.id, m.name, m.avatar_color,
+                  COUNT(DISTINCT a.session_id) AS sessions_played,
+                  COALESCE(SUM(a.guest_male_count + a.guest_female_count + a.guest_unspecified_count), 0) AS guests_brought
+           FROM session_court_attendance a
+           JOIN sessions s ON s.id = a.session_id
+           JOIN members m ON m.id = a.member_id
+           WHERE a.present = 1 AND m.is_active = 1
+             AND s.is_deleted = 0 AND s.status = 'SETTLED'
+             AND s.play_date >= ? AND s.play_date <= ?
+           GROUP BY m.id
+           ORDER BY sessions_played DESC, guests_brought DESC, m.name ASC
+           LIMIT 3`,
+          startDate, endDate
+        ),
+        db.all(
+          `SELECT m.id, m.name, m.avatar_color,
+                  SUM(
+                    CASE
+                      WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+                      WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+                      ELSE 0
+                    END
+                  ) AS total_contributed
+           FROM ledger_entries l
+           LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+           JOIN members m ON m.id = l.member_id
+           WHERE m.is_active = 1
+             AND substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?
+           GROUP BY m.id
+           HAVING total_contributed > 0
+           ORDER BY total_contributed DESC, m.name ASC
+           LIMIT 1`,
+          startDate, endDate
+        ),
+        db.get(`SELECT value_json FROM app_settings WHERE key = 'club_info'`),
+      ]);
+
+      const sessionsCount = Number(sessionTotals?.sessions_count || 0);
+      const totalPlayers = Number(sessionTotals?.total_players || 0);
+      const totalExpense = Number(sessionTotals?.total_expense || 0);
+      const totalContributed = Number(contribRow?.total_contributed || 0);
+
+      if (sessionsCount === 0 && totalContributed === 0) {
+        return null;
+      }
+
+      let personal = null;
+      if (memberId) {
+        const [pRow, pContrib] = await Promise.all([
+          db.get(
+            `SELECT m.name,
+                    COALESCE(COUNT(DISTINCT CASE WHEN a.present = 1 AND s.is_deleted = 0 AND s.status = 'SETTLED'
+                      AND s.play_date >= ? AND s.play_date <= ? THEN s.id END), 0) AS sessions_played,
+                    COALESCE(SUM(CASE WHEN a.present = 1 AND s.is_deleted = 0 AND s.status = 'SETTLED'
+                      AND s.play_date >= ? AND s.play_date <= ?
+                      THEN a.guest_male_count + a.guest_female_count + a.guest_unspecified_count ELSE 0 END), 0) AS guests_brought
+             FROM members m
+             LEFT JOIN session_court_attendance a ON a.member_id = m.id
+             LEFT JOIN sessions s ON s.id = a.session_id
+             WHERE m.id = ?
+             GROUP BY m.id`,
+            startDate, endDate, startDate, endDate, memberId
+          ),
+          db.get(
+            `SELECT COALESCE(SUM(
+               CASE
+                 WHEN l.entry_type = 'FUND_CONTRIBUTION' THEN l.amount
+                 WHEN l.entry_type = 'REVERSAL' AND orig.entry_type = 'FUND_CONTRIBUTION' THEN -l.amount
+                 ELSE 0
+               END
+             ), 0) AS total_contributed
+             FROM ledger_entries l
+             LEFT JOIN ledger_entries orig ON orig.id = l.reversal_of_id
+             WHERE l.member_id = ?
+               AND substr(l.occurred_at, 1, 10) >= ? AND substr(l.occurred_at, 1, 10) <= ?`,
+            memberId, startDate, endDate
+          ),
+        ]);
+        if (pRow) {
+          personal = {
+            name: pRow.name,
+            sessionsPlayed: Number(pRow.sessions_played || 0),
+            guestsBrought: Number(pRow.guests_brought || 0),
+            periodContributed: Number(pContrib?.total_contributed || 0),
+          };
+        }
+      }
+
+      let clubName = 'Đập hụt';
+      if (clubRow?.value_json) {
+        try {
+          const parsed = JSON.parse(clubRow.value_json);
+          if (parsed?.name) clubName = parsed.name;
+        } catch {}
+      }
+
+      return {
+        key,
+        period,
+        badge,
+        label,
+        startDate,
+        endDate,
+        clubName,
+        totals: {
+          sessionsCount,
+          totalPlayers,
+          totalExpense,
+          totalContributed,
+        },
+        topAttendance: topAttendRows.map((r) => ({
+          id: Number(r.id),
+          name: r.name,
+          avatar_color: r.avatar_color,
+          sessionsPlayed: Number(r.sessions_played || 0),
+          guestsBrought: Number(r.guests_brought || 0),
+        })),
+        topContributor: topContribRows?.[0]
+          ? {
+              id: Number(topContribRows[0].id),
+              name: topContribRows[0].name,
+              avatar_color: topContribRows[0].avatar_color,
+              totalContributed: Number(topContribRows[0].total_contributed || 0),
+            }
+          : null,
+        personal,
+      };
+    };
+
+    const pickLatest = async (period, badge, getRange) => {
+      const current = await computePeriodCard(period, badge, getRange(0));
+      if (current) return current;
+      return computePeriodCard(period, badge, getRange(-1));
+    };
+
+    const results = await Promise.all([
+      pickLatest('week', 'TÓM TẮT TUẦN', getWeekRange),
+      pickLatest('month', 'TÓM TẮT THÁNG', getMonthRange),
+      pickLatest('6m', 'NHÌN LẠI 6 THÁNG', getHalfYearRange),
+      pickLatest('12m', 'TỔNG KẾT 12 THÁNG', getYearRange),
+    ]);
+
+    const cards = results.filter(Boolean);
+    res.json({ cards });
+  });
+
   const ALLOWED_ACTIVITY_ACTIONS = new Set([
     'app_open',
     'identity_set',
@@ -554,6 +807,8 @@ export function createPublicRouter(db) {
     'report_payment',
     'view_recap',
     'claim_badge',
+    'view_summary',
+    'share_summary',
   ]);
 
   router.post('/analytics/event', async (req, res) => {

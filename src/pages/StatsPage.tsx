@@ -12,13 +12,16 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity, Flame } from 'lucide-react';
+import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity, Flame, Sparkles } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
 import { useAuth } from '../context/AuthContext';
+import { getVisitorIdentity } from '../identity';
 import { CATEGORY_META, formatDateTime, formatShortVND, formatVND } from '../format';
 import { Amount } from '../components/Amount';
-import { Avatar, Card, EmptyState } from '../components/ui';
+import { Avatar, Button, Card, EmptyState } from '../components/ui';
+import { WrappedSummaryModal } from '../components/WrappedSummaryModal';
+import type { WrappedSummaryCard } from '../summaryImage';
 import type { ExpenseCategory } from '../types';
 
 interface StatsData {
@@ -89,6 +92,8 @@ const ACTION_LABELS: Record<string, string> = {
   report_payment: 'Báo đã chuyển khoản',
   view_recap: 'Xem nhìn lại tháng',
   claim_badge: 'Nhận huy hiệu mới',
+  view_summary: 'Xem thẻ tóm tắt',
+  share_summary: 'Chia sẻ/tải tóm tắt',
 };
 
 const TAB_NAMES: Record<string, string> = {
@@ -139,6 +144,8 @@ export function StatsPage() {
   const [analytics, setAnalytics] = useState<AdminAnalyticsData | null>(() =>
     isAdmin ? getCached<AdminAnalyticsData>('admin:analytics') : null
   );
+  const [wrappedCards, setWrappedCards] = useState<WrappedSummaryCard[]>([]);
+  const [showWrapped, setShowWrapped] = useState(false);
 
   const [period, setPeriod] = useState<'month' | 'week'>('month');
   const [offset, setOffset] = useState(0);
@@ -171,6 +178,17 @@ export function StatsPage() {
       })
       .catch(() => {});
   }, [period, offset]);
+
+  useEffect(() => {
+    const id = getVisitorIdentity()?.memberId;
+    const url = id ? `/api/stats/wrapped-summaries?memberId=${id}` : '/api/stats/wrapped-summaries';
+    api
+      .get<{ cards: WrappedSummaryCard[] }>(url)
+      .then((res) => {
+        if (Array.isArray(res.cards)) setWrappedCards(res.cards);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -212,6 +230,30 @@ export function StatsPage() {
 
   return (
     <div className="space-y-4">
+      {wrappedCards.length > 0 && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/25 bg-accent/35 p-4">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-sm font-bold text-foreground">
+              <Sparkles className="h-4 w-4 text-warning" />
+              <span>Tóm tắt định kỳ (Tuần · Tháng · 6T · 12T)</span>
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Hiện có {wrappedCards.length} thẻ tóm tắt sẵn sàng tải ảnh &amp; chia sẻ vào nhóm.
+            </p>
+          </div>
+          <Button size="sm" onClick={() => setShowWrapped(true)}>
+            <Sparkles className="h-4 w-4" />
+            <span>Xem {wrappedCards.length} thẻ</span>
+          </Button>
+        </Card>
+      )}
+
+      <WrappedSummaryModal
+        open={showWrapped}
+        cards={wrappedCards}
+        onClose={() => setShowWrapped(false)}
+      />
+
       {/* KPI row */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="p-4">

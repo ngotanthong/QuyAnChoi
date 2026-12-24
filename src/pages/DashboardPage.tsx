@@ -41,6 +41,8 @@ import { useAuth } from '../context/AuthContext';
 import { formatDateTime, formatShortVND, formatVND, formatWeekdayDate, LEDGER_TYPE_META } from '../format';
 import { Amount } from '../components/Amount';
 import { Avatar, Badge, Button, Card, EmptyState, Modal, useToast } from '../components/ui';
+import { WrappedSummaryModal, getSeenSummaryKeys } from '../components/WrappedSummaryModal';
+import type { WrappedSummaryCard } from '../summaryImage';
 import { getDeviceId, trackEvent, type VisitorIdentity } from '../identity';
 
 interface MemberLite {
@@ -165,6 +167,8 @@ export function DashboardPage({
   const [showBadgeGuide, setShowBadgeGuide] = useState(false);
   const [newBadgesToClaim, setNewBadgesToClaim] = useState<MemberRecap['badges']>([]);
   const [showCelebrateModal, setShowCelebrateModal] = useState(false);
+  const [wrappedCards, setWrappedCards] = useState<WrappedSummaryCard[]>([]);
+  const [showWrappedModal, setShowWrappedModal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -249,6 +253,29 @@ export function DashboardPage({
       active = false;
     };
   }, [identity?.memberId, isAdmin]);
+
+  // Fetch auto-generated Wrapped Summaries (week, month, 6m, 12m) & auto-open unseen cards
+  useEffect(() => {
+    let active = true;
+    const url = identity?.memberId
+      ? `/api/stats/wrapped-summaries?memberId=${identity.memberId}`
+      : '/api/stats/wrapped-summaries';
+    api
+      .get<{ cards: WrappedSummaryCard[] }>(url)
+      .then((res) => {
+        if (!active || !Array.isArray(res.cards) || res.cards.length === 0) return;
+        setWrappedCards(res.cards);
+        const seen = getSeenSummaryKeys();
+        const hasUnseen = res.cards.some((c) => !seen.includes(c.key));
+        if (hasUnseen) {
+          setShowWrappedModal(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [identity?.memberId]);
 
   const handleClaimBadges = () => {
     if (!identity?.memberId || newBadgesToClaim.length === 0) {
@@ -897,6 +924,37 @@ export function DashboardPage({
             ))}
           </div>
         </Card>
+      )}
+
+      {/* Auto-generated Wrapped Summary Carousel (Tuần / Tháng / 6T / 12T) */}
+      <WrappedSummaryModal
+        open={showWrappedModal && !showCelebrateModal}
+        cards={wrappedCards}
+        onClose={() => setShowWrappedModal(false)}
+      />
+
+      {/* Quick Banner to re-open Wrapped Summary Cards */}
+      {wrappedCards.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowWrappedModal(true)}
+          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-accent/40 to-warning-soft/50 px-4 py-3 text-left transition-transform active:scale-[0.99] cursor-pointer"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-bold text-foreground">
+                Tóm tắt định kỳ ({wrappedCards.map((c) => c.period === '6m' ? '6T' : c.period === '12m' ? '12T' : c.period === 'month' ? 'Tháng' : 'Tuần').join(' · ')})
+              </p>
+              <p className="truncate text-[11px] text-muted-foreground">
+                Lướt xem {wrappedCards.length} thẻ · tải ảnh chia sẻ nhóm Đập hụt
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
+        </button>
       )}
 
       {/* KPI Cards */}
