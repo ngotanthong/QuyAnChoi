@@ -244,7 +244,16 @@ export function createPublicRouter(db) {
   router.get('/stats', async (req, res) => {
     const months = Math.min(24, Math.max(3, Number(req.query.months || 6)));
 
-    const [monthlyExpensesDesc, categoryTotals, topContributors, topAttendance, totalsRow] = await Promise.all([
+    const [
+      monthlyExpensesDesc,
+      categoryTotals,
+      topContributors,
+      topAttendance,
+      totalsRow,
+      settledSessionIds,
+      streakAttendances,
+      activeMembersForStreak,
+    ] = await Promise.all([
       db.all(
         `SELECT
            substr(s.play_date, 1, 7) AS month,
@@ -319,7 +328,59 @@ export function createPublicRouter(db) {
           COALESCE((SELECT SUM(-fund_cash_delta) FROM ledger_entries WHERE fund_cash_delta < 0), 0) AS total_cash_out
         FROM sessions s
       `),
+      db.all(`
+        SELECT id FROM sessions
+        WHERE status = 'SETTLED' AND is_deleted = 0
+        ORDER BY play_date DESC, id DESC
+      `),
+      db.all(`
+        SELECT a.session_id, a.member_id
+        FROM session_court_attendance a
+        JOIN sessions s ON s.id = a.session_id
+        JOIN members m ON m.id = a.member_id
+        WHERE a.present = 1 AND s.status = 'SETTLED' AND s.is_deleted = 0 AND m.is_active = 1
+      `),
+      db.all(`
+        SELECT id, name, avatar_color FROM members WHERE is_active = 1
+      `),
     ]);
+
+    const attendedBySession = new Map();
+    for (const row of streakAttendances) {
+      const sid = Number(row.session_id);
+      if (!attendedBySession.has(sid)) attendedBySession.set(sid, new Set());
+      attendedBySession.get(sid).add(Number(row.member_id));
+    }
+
+    const topStreaks = activeMembersForStreak
+      .map((m) => {
+        const mid = Number(m.id);
+        let currentStreak = 0;
+        let streakBroken = false;
+        let bestStreak = 0;
+        let running = 0;
+        for (const s of settledSessionIds) {
+          const present = attendedBySession.get(Number(s.id))?.has(mid) ?? false;
+          if (present) {
+            if (!streakBroken) currentStreak++;
+            running++;
+            if (running > bestStreak) bestStreak = running;
+          } else {
+            streakBroken = true;
+            running = 0;
+          }
+        }
+        return {
+          id: mid,
+          name: m.name,
+          avatar_color: m.avatar_color,
+          current_streak: currentStreak,
+          best_streak: bestStreak,
+        };
+      })
+      .filter((r) => r.best_streak > 0)
+      .sort((a, b) => b.current_streak - a.current_streak || b.best_streak - a.best_streak || a.name.localeCompare(b.name))
+      .slice(0, 10);
 
     res.json({
       monthlyExpenses: [...monthlyExpensesDesc].reverse(),
@@ -331,6 +392,7 @@ export function createPublicRouter(db) {
         contribution_count: Number(r.contribution_count || 0),
       })),
       topAttendance,
+      topStreaks,
       totals: totalsRow,
     });
   });

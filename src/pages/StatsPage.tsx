@@ -12,7 +12,7 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity } from 'lucide-react';
+import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity, Flame } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
 import { useAuth } from '../context/AuthContext';
@@ -35,6 +35,7 @@ interface StatsData {
   categoryTotals: Array<{ category: ExpenseCategory; total: number; count: number }>;
   topContributors: Array<{ id: number; name: string; avatar_color: string; total_contributed: number; contribution_count: number }>;
   topAttendance: Array<{ id: number; name: string; avatar_color: string; sessions_played: number; guests_brought: number }>;
+  topStreaks?: Array<{ id: number; name: string; avatar_color: string; current_streak: number; best_streak: number }>;
   totals: {
     settled_sessions: number;
     total_spent: number;
@@ -559,6 +560,69 @@ export function StatsPage() {
           )}
         </Card>
       </div>
+
+      {/* Top Streak Leaderboard */}
+      <Card className="p-4">
+        <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <Flame className="h-4 w-4 text-warning" /> Top Streak (Chuỗi đi đánh liên tiếp)
+        </h2>
+        {!data.topStreaks || data.topStreaks.length === 0 ? (
+          <p className="py-8 text-center text-xs text-muted-foreground">Chưa có dữ liệu chuỗi đi đánh.</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {data.topStreaks.map((m, idx) => {
+              const rankStyle =
+                idx === 0
+                  ? 'border-amber-400/50 bg-amber-500/10'
+                  : idx === 1
+                    ? 'border-slate-400/40 bg-slate-500/10'
+                    : idx === 2
+                      ? 'border-orange-400/40 bg-orange-500/10'
+                      : 'border-border hover:bg-muted/30';
+              const badgeStyle =
+                idx === 0
+                  ? 'bg-amber-500 text-white'
+                  : idx === 1
+                    ? 'bg-slate-500 text-white'
+                    : idx === 2
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-secondary text-muted-foreground';
+
+              return (
+                <div
+                  key={m.id}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${rankStyle}`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${badgeStyle}`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <Avatar name={m.name} color={m.avatar_color} size={idx < 3 ? 'md' : 'sm'} />
+                    <div className="min-w-0">
+                      <p className={`truncate text-foreground ${idx < 3 ? 'text-sm font-bold' : 'text-sm font-medium'}`}>
+                        {m.name}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Kỷ lục: {m.best_streak} buổi liên tiếp
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 font-mono font-bold ${
+                      m.current_streak > 0 ? 'text-warning' : 'text-muted-foreground'
+                    } ${idx === 0 ? 'text-base' : 'text-sm'}`}
+                  >
+                    {m.current_streak > 0 && <Flame className="h-3.5 w-3.5" />}
+                    {m.current_streak} buổi
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
       {/* Admin-only Visitor & Activity Analytics */}
       {isAdmin && analytics && (
