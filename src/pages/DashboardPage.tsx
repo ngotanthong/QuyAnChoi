@@ -169,6 +169,7 @@ export function DashboardPage({
   const [showCelebrateModal, setShowCelebrateModal] = useState(false);
   const [wrappedCards, setWrappedCards] = useState<WrappedSummaryCard[]>([]);
   const [showWrappedModal, setShowWrappedModal] = useState(false);
+  const [seenTick, setSeenTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -930,32 +931,41 @@ export function DashboardPage({
       <WrappedSummaryModal
         open={showWrappedModal && !showCelebrateModal}
         cards={wrappedCards}
-        onClose={() => setShowWrappedModal(false)}
+        onClose={() => {
+          setShowWrappedModal(false);
+          setSeenTick((n) => n + 1);
+        }}
       />
 
-      {/* Quick Banner to re-open Wrapped Summary Cards */}
-      {wrappedCards.length > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowWrappedModal(true)}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-accent/40 to-warning-soft/50 px-4 py-3 text-left transition-transform active:scale-[0.99] cursor-pointer"
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-foreground">
-                Tóm tắt định kỳ ({wrappedCards.map((c) => c.period === '6m' ? '6T' : c.period === '12m' ? '12T' : c.period === 'month' ? 'Tháng' : 'Tuần').join(' · ')})
-              </p>
-              <p className="truncate text-[11px] text-muted-foreground">
-                Lướt xem {wrappedCards.length} thẻ · tải ảnh chia sẻ nhóm Đập hụt
-              </p>
+      {/* Only show prominent banner when there are UNSEEN summaries; seen summaries live in Stats -> Kho lưu trữ */}
+      {(() => {
+        void seenTick;
+        const seenKeys = getSeenSummaryKeys();
+        const unseenCards = wrappedCards.filter((c) => !seenKeys.includes(c.key));
+        if (unseenCards.length === 0) return null;
+        return (
+          <button
+            type="button"
+            onClick={() => setShowWrappedModal(true)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/10 via-accent/40 to-warning-soft/50 px-4 py-3 text-left transition-transform active:scale-[0.99] cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                <Sparkles className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-foreground">
+                  Có {unseenCards.length} tóm tắt mới chưa xem
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  Chạm để lướt xem &amp; chia sẻ vào nhóm Đập hụt
+                </p>
+              </div>
             </div>
-          </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
-        </button>
-      )}
+            <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
+          </button>
+        );
+      })()}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">

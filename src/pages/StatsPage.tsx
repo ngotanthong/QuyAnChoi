@@ -233,21 +233,12 @@ export function StatsPage() {
   return (
     <div className="space-y-4">
       {wrappedCards.length > 0 && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/25 bg-accent/35 p-4">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-sm font-bold text-foreground">
-              <Sparkles className="h-4 w-4 text-warning" />
-              <span>Tóm tắt định kỳ (Tuần · Tháng · 6T · 12T)</span>
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Hiện có {wrappedCards.length} thẻ tóm tắt sẵn sàng tải ảnh &amp; chia sẻ vào nhóm.
-            </p>
-          </div>
-          <Button size="sm" onClick={() => setShowWrapped(true)}>
-            <Sparkles className="h-4 w-4" />
-            <span>Xem {wrappedCards.length} thẻ</span>
+        <div className="flex justify-end">
+          <Button size="sm" variant="outline" onClick={() => setShowWrapped(true)}>
+            <Sparkles className="h-3.5 w-3.5 text-warning" />
+            <span>Kho lưu trữ tóm tắt ({wrappedCards.length})</span>
           </Button>
-        </Card>
+        </div>
       )}
 
       <WrappedSummaryModal
