@@ -21,6 +21,8 @@ import {
   ChevronDown,
   Lock,
   Award,
+  Flame,
+  HeartHandshake,
 } from 'lucide-react';
 import {
   BarChart,
@@ -73,6 +75,16 @@ interface MemberRecap {
   currentBalance: number;
   visitsLast30d: number;
   pendingReportCount: number;
+  currentStreak?: number;
+  bestStreak?: number;
+  topBuddy?: {
+    id: number;
+    name: string;
+    avatar_color: string;
+    sharedSessions: number;
+    sharedFood: number;
+    scope: 'month' | 'all';
+  } | null;
   badges: Array<{
     id: string;
     label: string;
@@ -491,6 +503,12 @@ export function DashboardPage({
               <p className="mt-0.5 text-sm font-bold text-foreground">
                 {mySessionsMonth !== null ? `${mySessionsMonth} buổi` : '—'}
               </p>
+              {(recap?.currentStreak ?? 0) >= 2 && (
+                <p className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold text-warning">
+                  <Flame className="h-2.5 w-2.5" />
+                  <span>Chuỗi {recap?.currentStreak}</span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -642,6 +660,47 @@ export function DashboardPage({
                   <p className="text-[11px] text-muted-foreground">Lượt vào soi quỹ</p>
                   <p className="mt-0.5 text-xl font-extrabold font-mono text-foreground">{recap.visitsLast30d}</p>
                   <p className="text-[11px] text-muted-foreground">30 ngày gần nhất</p>
+                </div>
+              </div>
+
+              {/* Streak & Top Buddy fun cards */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="rounded-xl border border-warning/35 bg-warning-soft/45 p-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning">
+                    <Flame className="h-4 w-4 shrink-0" />
+                    <span>Chuỗi đi đánh liên tiếp</span>
+                  </div>
+                  <p className="mt-1 text-xl font-extrabold font-mono text-foreground">
+                    {recap.currentStreak ?? 0} <span className="text-xs font-medium text-muted-foreground">buổi</span>
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Kỷ lục cá nhân: <span className="font-semibold text-foreground">{recap.bestStreak ?? 0} buổi</span>
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-primary/25 bg-accent/40 p-3">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-accent-foreground">
+                    <HeartHandshake className="h-4 w-4 shrink-0" />
+                    <span>
+                      Đối tác/cặp đôi {recap.topBuddy?.scope === 'month' ? '(tháng)' : '(tổng)'}
+                    </span>
+                  </div>
+                  {recap.topBuddy ? (
+                    <div className="mt-1.5 flex items-center gap-2.5">
+                      <Avatar name={recap.topBuddy.name} color={recap.topBuddy.avatar_color} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-foreground">{recap.topBuddy.name}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Đánh chung {recap.topBuddy.sharedSessions} buổi
+                          {recap.topBuddy.sharedFood > 0 ? ` · Ăn chung ${recap.topBuddy.sharedFood}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Ra sân thêm để tìm cạ cứng nhé!
+                    </p>
+                  )}
                 </div>
               </div>
 

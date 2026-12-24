@@ -598,7 +598,7 @@ export function createPublicRouter(db) {
     const endDate = `${year}-${pad(month)}-${pad(lastDay)}`;
     const monthLabel = `Tháng ${month}/${year}`;
 
-    const [activeRows, visitsRow, pendingReportRow] = await Promise.all([
+    const [activeRows, visitsRow, pendingReportRow, sessionHistoryRows, monthBuddyRows, allBuddyRows] = await Promise.all([
       db.all(
         `SELECT
            m.id,
@@ -654,7 +654,103 @@ export function createPublicRouter(db) {
          WHERE member_id = ? AND status = 'PENDING'`,
         memberId
       ),
+      db.all(
+        `SELECT
+           s.id,
+           CASE WHEN EXISTS (
+             SELECT 1 FROM session_court_attendance a
+             WHERE a.session_id = s.id AND a.member_id = ? AND a.present = 1
+           ) THEN 1 ELSE 0 END AS attended
+         FROM sessions s
+         WHERE s.is_deleted = 0 AND s.status = 'SETTLED'
+         ORDER BY s.play_date DESC, s.id DESC`,
+        memberId
+      ),
+      db.all(
+        `SELECT
+           m.id, m.name, m.avatar_color,
+           COUNT(DISTINCT a2.session_id) AS shared_sessions,
+           COALESCE((
+             SELECT COUNT(DISTINCT f1.session_id)
+             FROM session_food_attendance f1
+             JOIN session_food_attendance f2 ON f2.session_id = f1.session_id
+             JOIN sessions sf ON sf.id = f1.session_id
+             WHERE f1.member_id = ? AND f1.present = 1
+               AND f2.member_id = m.id AND f2.present = 1
+               AND sf.is_deleted = 0 AND sf.status = 'SETTLED'
+               AND sf.play_date >= ? AND sf.play_date <= ?
+           ), 0) AS shared_food
+         FROM session_court_attendance a1
+         JOIN session_court_attendance a2 ON a2.session_id = a1.session_id AND a2.present = 1 AND a2.member_id != ?
+         JOIN sessions s ON s.id = a1.session_id
+         JOIN members m ON m.id = a2.member_id
+         WHERE a1.member_id = ? AND a1.present = 1
+           AND s.is_deleted = 0 AND s.status = 'SETTLED'
+           AND s.play_date >= ? AND s.play_date <= ?
+           AND m.is_active = 1
+         GROUP BY m.id
+         ORDER BY shared_sessions DESC, shared_food DESC, m.name ASC
+         LIMIT 1`,
+        memberId, startDate, endDate,
+        memberId, memberId, startDate, endDate
+      ),
+      db.all(
+        `SELECT
+           m.id, m.name, m.avatar_color,
+           COUNT(DISTINCT a2.session_id) AS shared_sessions,
+           COALESCE((
+             SELECT COUNT(DISTINCT f1.session_id)
+             FROM session_food_attendance f1
+             JOIN session_food_attendance f2 ON f2.session_id = f1.session_id
+             JOIN sessions sf ON sf.id = f1.session_id
+             WHERE f1.member_id = ? AND f1.present = 1
+               AND f2.member_id = m.id AND f2.present = 1
+               AND sf.is_deleted = 0 AND sf.status = 'SETTLED'
+           ), 0) AS shared_food
+         FROM session_court_attendance a1
+         JOIN session_court_attendance a2 ON a2.session_id = a1.session_id AND a2.present = 1 AND a2.member_id != ?
+         JOIN sessions s ON s.id = a1.session_id
+         JOIN members m ON m.id = a2.member_id
+         WHERE a1.member_id = ? AND a1.present = 1
+           AND s.is_deleted = 0 AND s.status = 'SETTLED'
+           AND m.is_active = 1
+         GROUP BY m.id
+         ORDER BY shared_sessions DESC, shared_food DESC, m.name ASC
+         LIMIT 1`,
+        memberId, memberId, memberId
+      ),
     ]);
+
+    // Calculate current & best attendance streak across settled sessions
+    let currentStreak = 0;
+    for (const row of sessionHistoryRows) {
+      if (Number(row.attended) === 1) currentStreak++;
+      else break;
+    }
+    let bestStreak = 0;
+    let running = 0;
+    for (const row of sessionHistoryRows) {
+      if (Number(row.attended) === 1) {
+        running++;
+        if (running > bestStreak) bestStreak = running;
+      } else {
+        running = 0;
+      }
+    }
+
+    const monthBuddy = monthBuddyRows?.[0];
+    const allBuddy = allBuddyRows?.[0];
+    const chosenBuddy = monthBuddy || allBuddy || null;
+    const topBuddy = chosenBuddy
+      ? {
+          id: Number(chosenBuddy.id),
+          name: chosenBuddy.name,
+          avatar_color: chosenBuddy.avatar_color,
+          sharedSessions: Number(chosenBuddy.shared_sessions || 0),
+          sharedFood: Number(chosenBuddy.shared_food || 0),
+          scope: monthBuddy ? 'month' : 'all',
+        }
+      : null;
 
     const normalized = activeRows.map((r) => ({
       id: Number(r.id),
@@ -792,6 +888,9 @@ export function createPublicRouter(db) {
       currentBalance: mine.currentBalance,
       visitsLast30d,
       pendingReportCount: Number(pendingReportRow?.cnt || 0),
+      currentStreak,
+      bestStreak,
+      topBuddy,
       badges,
       badgeCatalog,
     });
