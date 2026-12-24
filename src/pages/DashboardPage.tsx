@@ -9,6 +9,10 @@ import {
   ChevronRight,
   AlertTriangle,
   BookOpenText,
+  QrCode,
+  Download,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   BarChart,
@@ -26,24 +30,52 @@ import type { OverviewData } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { formatShortVND, formatVND, formatWeekdayDate, LEDGER_TYPE_META } from '../format';
 import { Amount } from '../components/Amount';
-import { Avatar, Badge, Button, Card, EmptyState } from '../components/ui';
+import { Avatar, Badge, Button, Card, EmptyState, Modal, useToast } from '../components/ui';
+import { trackEvent, type VisitorIdentity } from '../identity';
+
+interface MemberLite {
+  id: number;
+  name: string;
+  avatar_color: string;
+  balance: number;
+}
 
 export function DashboardPage({
+  identity,
   onNavigate,
   onOpenSession,
   onOpenMember,
   onQuickAction,
 }: {
+  identity?: VisitorIdentity | null;
   onNavigate: (tab: string) => void;
   onOpenSession: (id: number) => void;
   onOpenMember: (id: number) => void;
   onQuickAction: (action: 'new-session' | 'new-contribution' | 'new-refund') => void;
 }) {
   const { isAdmin } = useAuth();
+  const { toast } = useToast();
   const cached = getCached<OverviewData>('overview');
   const [data, setData] = useState<OverviewData | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState('');
+  const [myMember, setMyMember] = useState<MemberLite | null>(() => {
+    if (!identity?.memberId) return null;
+    const list =
+      getCached<MemberLite[]>(isAdmin ? 'members:admin' : 'members:public') ||
+      getCached<MemberLite[]>('members:public') ||
+      [];
+    return list.find((m) => m.id === identity.memberId) || null;
+  });
+  const [mySessionsMonth, setMySessionsMonth] = useState<number | null>(() => {
+    if (!identity?.memberId) return null;
+    const summary = getCached<any>('stats:summary:month:0');
+    const row = summary?.members?.find((m: any) => m.id === identity.memberId);
+    return typeof row?.sessionsPlayed === 'number' ? row.sessionsPlayed : null;
+  });
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [savingQr, setSavingQr] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -68,6 +100,52 @@ export function DashboardPage({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const memberId = identity?.memberId;
+    if (!memberId) {
+      setMyMember(null);
+      setMySessionsMonth(null);
+      return;
+    }
+    const list =
+      getCached<MemberLite[]>(isAdmin ? 'members:admin' : 'members:public') ||
+      getCached<MemberLite[]>('members:public') ||
+      [];
+    const hit = list.find((m) => m.id === memberId);
+    if (hit) setMyMember(hit);
+
+    const monthCache = getCached<any>('stats:summary:month:0');
+    const monthHit = monthCache?.members?.find((m: any) => m.id === memberId);
+    if (typeof monthHit?.sessionsPlayed === 'number') {
+      setMySessionsMonth(monthHit.sessionsPlayed);
+    }
+
+    api
+      .get<{ members: MemberLite[] }>('/api/members')
+      .then((res) => {
+        if (!active || !Array.isArray(res.members)) return;
+        const found = res.members.find((m) => m.id === memberId);
+        if (found) setMyMember(found);
+      })
+      .catch(() => {});
+
+    api
+      .get<any>('/api/stats/activity-summary?period=month&offset=0')
+      .then((res) => {
+        if (!active) return;
+        const found = res?.members?.find((m: any) => m.id === memberId);
+        if (typeof found?.sessionsPlayed === 'number') {
+          setMySessionsMonth(found.sessionsPlayed);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [identity?.memberId, isAdmin]);
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -91,10 +169,173 @@ export function DashboardPage({
     );
   }
 
-  const { summary } = data;
+  const { summary, bankInfo } = data;
+  const myBalance = myMember?.balance ?? 0;
+  const myDebt = myBalance < 0 ? Math.max(0, Math.round(Math.abs(myBalance))) : 0;
+  const hasBank = Boolean(bankInfo?.bank_bin && bankInfo?.account_number);
+  const myCleanName = (myMember?.name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9 ]/g, '')
+    .trim();
+  const transferContent = `${bankInfo?.transfer_prefix || 'QCL'} ${myCleanName}`.trim();
+  const qrUrl =
+    hasBank && myDebt > 0
+      ? `https://img.vietqr.io/image/${encodeURIComponent(bankInfo.bank_bin!)}-${encodeURIComponent(
+          bankInfo.account_number!
+        )}-compact2.png?amount=${myDebt}&addInfo=${encodeURIComponent(transferContent)}${
+          bankInfo.account_name ? `&accountName=${encodeURIComponent(bankInfo.account_name)}` : ''
+        }`
+      : '';
+
+  const handleCopy = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(label);
+      toast(`Đã sao chép ${label}`, 'success');
+      setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      toast('Không sao chép được', 'error');
+    }
+  };
+
+  const handleSaveQr = async () => {
+    if (!qrUrl || !myMember) return;
+    setSavingQr(true);
+    try {
+      const resp = await fetch(qrUrl);
+      const blob = await resp.blob();
+      const fileName = `vietqr-${myCleanName.toLowerCase().replace(/\s+/g, '-') || myMember.id}.png`;
+      const file = new File([blob], fileName, { type: blob.type || 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `QR đóng quỹ - ${myMember.name}` });
+        return;
+      }
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(objUrl);
+      toast('Đã lưu ảnh QR!', 'success');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') {
+        window.open(qrUrl, '_blank');
+      }
+    } finally {
+      setSavingQr(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
+      {/* Personalized "Của tôi" Card */}
+      {myMember && (
+        <Card
+          className={`p-4 border ${
+            myBalance < 0
+              ? 'border-negative/35 bg-negative-soft/60'
+              : myBalance > 0
+                ? 'border-positive/30 bg-positive-soft/50'
+                : 'border-primary/25 bg-accent/35'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <Avatar name={myMember.name} color={myMember.avatar_color} size="md" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="truncate text-sm font-bold text-foreground">
+                    Của tôi · {myMember.name}
+                  </p>
+                  <Badge tone={myBalance < 0 ? 'negative' : myBalance > 0 ? 'positive' : 'neutral'}>
+                    {myBalance < 0 ? 'Cần đóng thêm' : myBalance > 0 ? 'Đang dư' : 'Cân bằng'}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {mySessionsMonth !== null
+                    ? `Tháng này đã đánh ${mySessionsMonth} buổi`
+                    : 'Chúc bạn một ngày vui vẻ!'}
+                </p>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <p className="text-[11px] text-muted-foreground">Số dư hiện tại</p>
+              <Amount value={myBalance} signed colored className="text-xl font-extrabold" />
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {myDebt > 0 && hasBank && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setShowQrModal(true);
+                  trackEvent('view_qr', myMember.id, { source: 'dashboard_me', amount: myDebt });
+                }}
+              >
+                <QrCode className="h-4 w-4" />
+                <span>Đóng tiền ngay ({formatVND(myDebt)})</span>
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => onOpenMember(myMember.id)}>
+              <span>Xem chi tiết của tôi</span>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {/* VietQR Modal for Quick Payment */}
+      {myMember && myDebt > 0 && hasBank && (
+        <Modal
+          open={showQrModal}
+          onClose={() => setShowQrModal(false)}
+          title={`Đóng quỹ · ${myMember.name}`}
+          maxWidth="max-w-sm"
+        >
+          <div className="space-y-3 text-center">
+            <p className="text-xs text-muted-foreground">
+              Quét mã VietQR để chuyển đúng số tiền còn thiếu
+            </p>
+            <div className="flex justify-center rounded-2xl border border-border bg-white p-3">
+              <img src={qrUrl} alt="Mã VietQR chuyển khoản" className="w-full max-w-[240px] rounded-lg" />
+            </div>
+            <div className="space-y-1.5 rounded-xl bg-muted/50 p-3 text-left text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Số tiền</span>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('số tiền', String(myDebt))}
+                  className="inline-flex items-center gap-1 font-mono font-bold text-negative cursor-pointer"
+                >
+                  {formatVND(myDebt)}
+                  {copiedKey === 'số tiền' ? <Check className="h-3.5 w-3.5 text-positive" /> : <Copy className="h-3.5 w-3.5 text-muted-foreground" />}
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Nội dung CK</span>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('nội dung CK', transferContent)}
+                  className="inline-flex items-center gap-1 font-mono font-semibold text-foreground cursor-pointer"
+                >
+                  {transferContent}
+                  {copiedKey === 'nội dung CK' ? <Check className="h-3.5 w-3.5 text-positive" /> : <Copy className="h-3.5 w-3.5 text-muted-foreground" />}
+                </button>
+              </div>
+            </div>
+            <Button className="w-full" onClick={handleSaveQr} disabled={savingQr}>
+              <Download className="h-4 w-4" />
+              <span>{savingQr ? 'Đang tải QR...' : 'Lưu ảnh QR'}</span>
+            </Button>
+          </div>
+        </Modal>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Card className="col-span-2 border-primary/25 bg-accent/40 p-4 lg:col-span-1">

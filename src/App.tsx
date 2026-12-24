@@ -389,6 +389,7 @@ function AppShell() {
             <Suspense fallback={<PageFallback />}>
             {activeTab === 'dashboard' && (
               <DashboardPage
+                identity={identity}
                 onNavigate={(t) => navigate(t as NavTab)}
                 onOpenSession={openSession}
                 onOpenMember={openMember}
