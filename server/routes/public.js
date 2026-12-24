@@ -370,15 +370,17 @@ export function createPublicRouter(db) {
             running = 0;
           }
         }
+        const validCurrent = currentStreak >= 2 ? currentStreak : 0;
+        const validBest = bestStreak >= 2 ? bestStreak : 0;
         return {
           id: mid,
           name: m.name,
           avatar_color: m.avatar_color,
-          current_streak: currentStreak,
-          best_streak: bestStreak,
+          current_streak: validCurrent,
+          best_streak: validBest,
         };
       })
-      .filter((r) => r.best_streak > 0)
+      .filter((r) => r.best_streak >= 2)
       .sort((a, b) => b.current_streak - a.current_streak || b.best_streak - a.best_streak || a.name.localeCompare(b.name))
       .slice(0, 10);
 
@@ -783,22 +785,24 @@ export function createPublicRouter(db) {
       ),
     ]);
 
-    // Calculate current & best attendance streak across settled sessions
-    let currentStreak = 0;
+    // Calculate current & best attendance streak across settled sessions (min 2 consecutive to count as a streak)
+    let rawCurrentStreak = 0;
     for (const row of sessionHistoryRows) {
-      if (Number(row.attended) === 1) currentStreak++;
+      if (Number(row.attended) === 1) rawCurrentStreak++;
       else break;
     }
-    let bestStreak = 0;
+    let rawBestStreak = 0;
     let running = 0;
     for (const row of sessionHistoryRows) {
       if (Number(row.attended) === 1) {
         running++;
-        if (running > bestStreak) bestStreak = running;
+        if (running > rawBestStreak) rawBestStreak = running;
       } else {
         running = 0;
       }
     }
+    const currentStreak = rawCurrentStreak >= 2 ? rawCurrentStreak : 0;
+    const bestStreak = rawBestStreak >= 2 ? rawBestStreak : 0;
 
     const monthBuddy = monthBuddyRows?.[0];
     const allBuddy = allBuddyRows?.[0];

@@ -567,7 +567,9 @@ export function StatsPage() {
           <Flame className="h-4 w-4 text-warning" /> Top Streak (Chuỗi đi đánh liên tiếp)
         </h2>
         {!data.topStreaks || data.topStreaks.length === 0 ? (
-          <p className="py-8 text-center text-xs text-muted-foreground">Chưa có dữ liệu chuỗi đi đánh.</p>
+          <p className="py-8 text-center text-xs text-muted-foreground">
+            Chưa có ai đạt chuỗi từ 2 buổi liên tiếp trở lên.
+          </p>
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {data.topStreaks.map((m, idx) => {

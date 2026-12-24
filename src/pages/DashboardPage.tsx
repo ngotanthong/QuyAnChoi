@@ -670,11 +670,19 @@ export function DashboardPage({
                     <Flame className="h-4 w-4 shrink-0" />
                     <span>Chuỗi đi đánh liên tiếp</span>
                   </div>
-                  <p className="mt-1 text-xl font-extrabold font-mono text-foreground">
-                    {recap.currentStreak ?? 0} <span className="text-xs font-medium text-muted-foreground">buổi</span>
-                  </p>
+                  {(recap.currentStreak ?? 0) >= 2 ? (
+                    <p className="mt-1 text-xl font-extrabold font-mono text-foreground">
+                      {recap.currentStreak} <span className="text-xs font-medium text-muted-foreground">buổi</span>
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-base font-bold text-muted-foreground">Chưa có</p>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
-                    Kỷ lục cá nhân: <span className="font-semibold text-foreground">{recap.bestStreak ?? 0} buổi</span>
+                    {(recap.bestStreak ?? 0) >= 2 ? (
+                      <>Kỷ lục: <span className="font-semibold text-foreground">{recap.bestStreak} buổi</span></>
+                    ) : (
+                      'Từ 2 buổi liên tiếp mới tính streak'
+                    )}
                   </p>
                 </div>
 
