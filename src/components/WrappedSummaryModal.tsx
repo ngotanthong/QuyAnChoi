@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Share2, X, Crown, Trophy, Sparkles, HeartHandshake } from 'lucide-react';
 import { renderSummaryBlob, type WrappedSummaryCard } from '../summaryImage';
 import { formatVND } from '../format';
@@ -72,11 +73,16 @@ export function WrappedSummaryModal({
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open || cards.length === 0) return null;
@@ -155,9 +161,9 @@ export function WrappedSummaryModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/75 p-3 backdrop-blur-md animate-[modal-backdrop-in_0.16s_ease-out] sm:p-6"
+      className="fixed inset-0 z-[60] flex h-dvh w-screen flex-col items-center justify-center overflow-y-auto bg-black/75 p-3 pt-safe pb-safe backdrop-blur-md animate-[modal-backdrop-in_0.16s_ease-out] sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Tóm tắt định kỳ"
@@ -412,6 +418,7 @@ export function WrappedSummaryModal({
           <span>{busyMode === 'share' ? 'Đang mở...' : `Chia sẻ ngay`}</span>
         </Button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
