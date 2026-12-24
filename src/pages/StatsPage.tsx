@@ -12,14 +12,14 @@ import {
   Cell,
   Legend,
 } from 'recharts';
-import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity, Flame, Sparkles } from 'lucide-react';
+import { BarChart3, Trophy, Crown, CalendarRange, ChevronLeft, ChevronRight, Eye, Activity, Flame, Sparkles, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import { getCached, setCached } from '../cache';
 import { useAuth } from '../context/AuthContext';
 import { getVisitorIdentity } from '../identity';
 import { CATEGORY_META, formatDateTime, formatShortVND, formatVND } from '../format';
 import { Amount } from '../components/Amount';
-import { Avatar, Button, Card, EmptyState } from '../components/ui';
+import { Avatar, Button, Card, EmptyState, useToast } from '../components/ui';
 import { WrappedSummaryModal } from '../components/WrappedSummaryModal';
 import type { WrappedSummaryCard } from '../summaryImage';
 import type { ExpenseCategory } from '../types';
@@ -138,12 +138,14 @@ interface AdminAnalyticsData {
 
 export function StatsPage() {
   const { isAdmin } = useAuth();
+  const { toast } = useToast();
   const cached = getCached<StatsData>('stats');
   const [data, setData] = useState<StatsData | null>(cached);
   const [loading, setLoading] = useState(!cached);
   const [analytics, setAnalytics] = useState<AdminAnalyticsData | null>(() =>
     isAdmin ? getCached<AdminAnalyticsData>('admin:analytics') : null
   );
+  const [resettingAnalytics, setResettingAnalytics] = useState(false);
   const [wrappedCards, setWrappedCards] = useState<WrappedSummaryCard[]>([]);
   const [showWrapped, setShowWrapped] = useState(false);
 
@@ -671,11 +673,49 @@ export function StatsPage() {
       {/* Admin-only Visitor & Activity Analytics */}
       {isAdmin && analytics && (
         <div className="space-y-4 pt-2">
-          <div className="flex items-center gap-2">
-            <Eye className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-bold text-foreground">
-              Thống kê lượt truy cập <span className="text-xs font-normal text-muted-foreground">(Chỉ Admin xem)</span>
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 text-primary" />
+              <h2 className="text-sm font-bold text-foreground">
+                Thống kê lượt truy cập <span className="text-xs font-normal text-muted-foreground">(Chỉ Admin xem)</span>
+              </h2>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resettingAnalytics}
+              onClick={async () => {
+                if (!window.confirm('Xoá toàn bộ dữ liệu thống kê lượt truy cập và lịch sử thao tác để bắt đầu đếm lại?')) {
+                  return;
+                }
+                setResettingAnalytics(true);
+                try {
+                  await api.post('/api/admin/analytics/reset', {});
+                  const empty: AdminAnalyticsData = {
+                    totals: {
+                      visitsToday: 0,
+                      visitsWeek: 0,
+                      visitsMonth: 0,
+                      visitsAll: 0,
+                      uniqueDevicesMonth: 0,
+                      uniqueMembersMonth: 0,
+                    },
+                    topVisitors: [],
+                    recentLogs: [],
+                  };
+                  setAnalytics(empty);
+                  setCached('admin:analytics', empty);
+                  toast('Đã reset bộ đếm thống kê lượt truy cập!', 'success');
+                } catch (e: any) {
+                  toast(e?.message || 'Không reset được bộ đếm.', 'error');
+                } finally {
+                  setResettingAnalytics(false);
+                }
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{resettingAnalytics ? 'Đang reset...' : 'Reset bộ đếm'}</span>
+            </Button>
           </div>
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

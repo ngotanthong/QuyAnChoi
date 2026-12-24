@@ -1173,6 +1173,26 @@ export function createAdminRouter(db) {
     });
   });
 
+  router.post('/analytics/reset', requireAdmin(db), async (req, res) => {
+    const actor = req.admin.display_name || req.admin.username;
+    try {
+      const countRow = await db.get('SELECT COUNT(*) AS cnt FROM activity_logs');
+      const deletedCount = Number(countRow?.cnt || 0);
+      await db.run('DELETE FROM activity_logs');
+      await writeAuditLog(db, {
+        action: 'ANALYTICS_RESET',
+        entityType: 'activity_logs',
+        entityId: 'all',
+        actor,
+        after: { deletedCount },
+        ip: getClientIp(req),
+      });
+      res.json({ ok: true, deletedCount });
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Không reset được bộ đếm.' });
+    }
+  });
+
   // Payment reports queue ("Tôi đã chuyển khoản") — Admin only
   router.get('/payment-reports', requireAdmin(db), async (_req, res) => {
     const rows = await db.all(`
