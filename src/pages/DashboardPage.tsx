@@ -18,6 +18,9 @@ import {
   X,
   Trophy,
   Clock,
+  ChevronDown,
+  Lock,
+  Award,
 } from 'lucide-react';
 import {
   BarChart,
@@ -76,6 +79,32 @@ interface MemberRecap {
     tone: 'primary' | 'positive' | 'negative' | 'warning' | 'neutral';
     desc: string;
   }>;
+  badgeCatalog?: Array<{
+    id: string;
+    title: string;
+    howTo: string;
+    tone: 'primary' | 'positive' | 'negative' | 'warning' | 'neutral';
+    unlocked: boolean;
+    progress: string;
+  }>;
+}
+
+function getClaimedBadges(memberId: number): string[] {
+  try {
+    const raw = localStorage.getItem(`qcl_claimed_badges:${memberId}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveClaimedBadges(memberId: number, ids: string[]): void {
+  try {
+    localStorage.setItem(`qcl_claimed_badges:${memberId}`, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function DashboardPage({
@@ -121,6 +150,9 @@ export function DashboardPage({
   const [showRecapModal, setShowRecapModal] = useState(false);
   const [recap, setRecap] = useState<MemberRecap | null>(null);
   const [loadingRecap, setLoadingRecap] = useState(false);
+  const [showBadgeGuide, setShowBadgeGuide] = useState(false);
+  const [newBadgesToClaim, setNewBadgesToClaim] = useState<MemberRecap['badges']>([]);
+  const [showCelebrateModal, setShowCelebrateModal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -186,10 +218,46 @@ export function DashboardPage({
       })
       .catch(() => {});
 
+    api
+      .get<MemberRecap>(`/api/members/${memberId}/recap`)
+      .then((res) => {
+        if (!active || !res) return;
+        setRecap(res);
+        if (res.pendingReportCount > 0) setHasPendingReport(true);
+        const claimed = getClaimedBadges(memberId);
+        const unclaimed = (res.badges || []).filter((b) => !claimed.includes(b.id));
+        if (unclaimed.length > 0) {
+          setNewBadgesToClaim(unclaimed);
+          setShowCelebrateModal(true);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, [identity?.memberId, isAdmin]);
+
+  const handleClaimBadges = () => {
+    if (!identity?.memberId || newBadgesToClaim.length === 0) {
+      setShowCelebrateModal(false);
+      return;
+    }
+    const existing = getClaimedBadges(identity.memberId);
+    const next = [...existing, ...newBadgesToClaim.map((b) => b.id)];
+    saveClaimedBadges(identity.memberId, next);
+    trackEvent('claim_badge', identity.memberId, {
+      badges: newBadgesToClaim.map((b) => b.id),
+    });
+    toast(
+      newBadgesToClaim.length === 1
+        ? `Đã nhận huy hiệu "${newBadgesToClaim[0].label}"!`
+        : `Đã nhận ${newBadgesToClaim.length} huy hiệu mới!`,
+      'success'
+    );
+    setNewBadgesToClaim([]);
+    setShowCelebrateModal(false);
+  };
 
   // Admin: load pending payment reports queue
   useEffect(() => {
@@ -380,71 +448,143 @@ export function DashboardPage({
 
   return (
     <div className="space-y-5">
-      {/* Personalized "Của tôi" Card */}
+      {/* Personalized "Của tôi" Card — Mobile-first crisp layout */}
       {myMember && (
         <Card
-          className={`p-4 border ${
+          className={`overflow-hidden border p-4 sm:p-5 ${
             myBalance < 0
-              ? 'border-negative/35 bg-negative-soft/60'
+              ? 'border-negative/30 bg-gradient-to-br from-negative-soft/80 via-card to-card'
               : myBalance > 0
-                ? 'border-positive/30 bg-positive-soft/50'
-                : 'border-primary/25 bg-accent/35'
+                ? 'border-positive/30 bg-gradient-to-br from-positive-soft/75 via-card to-card'
+                : 'border-primary/25 bg-gradient-to-br from-accent/60 via-card to-card'
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Header row: avatar + name + status badge */}
+          <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <Avatar name={myMember.name} color={myMember.avatar_color} size="md" />
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="truncate text-sm font-bold text-foreground">
-                    Của tôi · {myMember.name}
-                  </p>
-                  <Badge tone={myBalance < 0 ? 'negative' : myBalance > 0 ? 'positive' : 'neutral'}>
-                    {myBalance < 0 ? 'Cần đóng thêm' : myBalance > 0 ? 'Đang dư' : 'Cân bằng'}
-                  </Badge>
-                </div>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {mySessionsMonth !== null
-                    ? `Tháng này đã đánh ${mySessionsMonth} buổi`
-                    : 'Chúc bạn một ngày vui vẻ!'}
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Của tôi
+                </p>
+                <p className="truncate text-base font-bold text-foreground leading-tight">
+                  {myMember.name}
                 </p>
               </div>
             </div>
+            <Badge
+              tone={myBalance < 0 ? 'negative' : myBalance > 0 ? 'positive' : 'neutral'}
+              className="shrink-0"
+            >
+              {myBalance < 0 ? 'Cần đóng' : myBalance > 0 ? 'Đang dư' : 'Cân bằng'}
+            </Badge>
+          </div>
 
-            <div className="text-right">
-              <p className="text-[11px] text-muted-foreground">Số dư hiện tại</p>
-              <Amount value={myBalance} signed colored className="text-xl font-extrabold" />
+          {/* Balance hero row + compact monthly chip */}
+          <div className="mt-4 flex items-end justify-between gap-3 rounded-2xl border border-border/70 bg-background/70 px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-muted-foreground">Số dư quỹ cá nhân</p>
+              <Amount value={myBalance} signed colored className="mt-0.5 block text-2xl font-extrabold tracking-tight" />
+            </div>
+            <div className="shrink-0 text-right">
+              <p className="text-[11px] text-muted-foreground">Tháng này</p>
+              <p className="mt-0.5 text-sm font-bold text-foreground">
+                {mySessionsMonth !== null ? `${mySessionsMonth} buổi` : '—'}
+              </p>
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          {/* Actions grid: full-width primary CTA when owing + clean 2-col secondary buttons */}
+          <div className="mt-3 space-y-2">
             {myDebt > 0 && hasBank && (
               <Button
-                size="sm"
+                className="h-11 w-full justify-center"
                 onClick={() => {
                   setShowQrModal(true);
                   trackEvent('view_qr', myMember.id, { source: 'dashboard_me', amount: myDebt });
                 }}
               >
                 <QrCode className="h-4 w-4" />
-                <span>Đóng tiền ngay ({formatVND(myDebt)})</span>
+                <span>Đóng tiền ngay · {formatVND(myDebt)}</span>
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={handleOpenRecap}>
-              <Sparkles className="h-4 w-4 text-warning" />
-              <span>Nhìn lại tháng</span>
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => onOpenMember(myMember.id)}>
-              <span>Xem chi tiết của tôi</span>
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="relative h-10 w-full justify-center bg-background/80"
+                onClick={handleOpenRecap}
+              >
+                <Sparkles className="h-4 w-4 text-warning" />
+                <span>Nhìn lại tháng</span>
+                {newBadgesToClaim.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warning opacity-75" />
+                    <span className="relative inline-flex h-3 w-3 rounded-full bg-warning" />
+                  </span>
+                )}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-10 w-full justify-center bg-background/80"
+                onClick={() => onOpenMember(myMember.id)}
+              >
+                <span>Chi tiết của tôi</span>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
+
           {hasPendingReport && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-warning">
-              <Clock className="h-3.5 w-3.5" /> Bạn đã báo chuyển khoản, đang chờ Admin xác nhận.
+            <p className="mt-2.5 flex items-center justify-center gap-1.5 rounded-xl bg-warning-soft/70 px-3 py-1.5 text-[11px] font-medium text-warning">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span>Đã báo chuyển khoản · đang chờ Admin xác nhận</span>
             </p>
           )}
         </Card>
+      )}
+
+      {/* New Badge Celebration / Claim Modal */}
+      {myMember && newBadgesToClaim.length > 0 && (
+        <Modal
+          open={showCelebrateModal}
+          onClose={() => setShowCelebrateModal(false)}
+          title="Chúc mừng bạn! 🎉"
+          maxWidth="max-w-sm"
+        >
+          <div className="space-y-4 text-center">
+            <div className="relative mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-warning-soft ring-4 ring-warning/20">
+              <Award className="h-10 w-10 text-warning animate-bounce" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-foreground">
+                Bạn vừa mở khoá {newBadgesToClaim.length} huy hiệu mới!
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Cảm ơn {myMember.name} đã luôn đồng hành cùng CLB Đập hụt.
+              </p>
+            </div>
+            <div className="space-y-2 text-left">
+              {newBadgesToClaim.map((b) => (
+                <div
+                  key={b.id}
+                  className="rounded-xl border border-warning/35 bg-warning-soft/40 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge tone={b.tone}>{b.label}</Badge>
+                    <Sparkles className="h-4 w-4 text-warning" />
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">{b.desc}</p>
+                </div>
+              ))}
+            </div>
+            <Button className="h-11 w-full" onClick={handleClaimBadges}>
+              <Trophy className="h-4 w-4" />
+              <span>Nhận huy hiệu</span>
+            </Button>
+          </div>
+        </Modal>
       )}
 
       {/* Personal "Nhìn lại tháng" Recap & Badges Modal */}
@@ -529,6 +669,51 @@ export function DashboardPage({
                   </div>
                 )}
               </div>
+
+              {/* Expandable Badge Guide: Tìm hiểu các huy hiệu */}
+              {recap.badgeCatalog && recap.badgeCatalog.length > 0 && (
+                <div className="rounded-xl border border-border bg-muted/30 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowBadgeGuide((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-foreground hover:bg-muted/60 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Award className="h-4 w-4 text-primary" />
+                      <span>Tìm hiểu các huy hiệu ({recap.badges.length}/{recap.badgeCatalog.length} đã đạt)</span>
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
+                        showBadgeGuide ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {showBadgeGuide && (
+                    <div className="divide-y divide-border/70 border-t border-border/70 bg-card px-3 py-1">
+                      {recap.badgeCatalog.map((item) => (
+                        <div key={item.id} className="flex items-start justify-between gap-2.5 py-2.5">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone={item.unlocked ? item.tone : 'neutral'}>{item.title}</Badge>
+                              {item.unlocked ? (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-positive">
+                                  <Check className="h-3 w-3" /> Đã đạt
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                                  <Lock className="h-2.5 w-2.5" /> Chưa mở
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-foreground/85">{item.howTo}</p>
+                            <p className="text-[10px] text-muted-foreground">{item.progress}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : null}
         </Modal>

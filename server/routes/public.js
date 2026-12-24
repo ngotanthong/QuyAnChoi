@@ -489,6 +489,7 @@ export function createPublicRouter(db) {
     'view_qr',
     'report_payment',
     'view_recap',
+    'claim_badge',
   ]);
 
   router.post('/analytics/event', async (req, res) => {
@@ -721,6 +722,62 @@ export function createPublicRouter(db) {
       });
     }
 
+    const badgeCatalog = [
+      {
+        id: 'top_spender',
+        title: 'Top đại gia',
+        howTo: 'Nằm trong Top 3 thành viên đóng quỹ nhiều nhất tháng.',
+        tone: 'warning',
+        unlocked: Boolean(contribRank && contribRank <= 3),
+        progress: contribRank
+          ? `Hiện tại: Hạng #${contribRank} đóng quỹ`
+          : 'Đóng quỹ tháng này để lên bảng xếp hạng.',
+      },
+      {
+        id: 'hardworking',
+        title: 'Chăm ra sân',
+        howTo: 'Nằm trong Top 3 thành viên đánh nhiều buổi nhất tháng.',
+        tone: 'positive',
+        unlocked: Boolean(attendanceRank && attendanceRank <= 3),
+        progress: attendanceRank
+          ? `Hiện tại: Hạng #${attendanceRank} (${mine.sessionsPlayed} buổi)`
+          : 'Ra sân buổi đầu tiên để bắt đầu tính hạng.',
+      },
+      {
+        id: 'guest_host',
+        title: 'Đầu tàu dẫn khách',
+        howTo: 'Dẫn ít nhất 1 khách giao lưu trong buổi đánh đã chốt của tháng.',
+        tone: 'primary',
+        unlocked: mine.guestsBrought > 0,
+        progress:
+          mine.guestsBrought > 0
+            ? `Đã dẫn ${mine.guestsBrought} khách tháng này`
+            : 'Rủ thêm 1 người bạn ra sân là mở khoá ngay!',
+      },
+      {
+        id: 'positive_balance',
+        title: 'Số dư xanh',
+        howTo: 'Giữ số dư quỹ cá nhân dương (> 0đ).',
+        tone: 'positive',
+        unlocked: mine.currentBalance > 0,
+        progress:
+          mine.currentBalance > 0
+            ? 'Đang giữ phong độ số dư dương'
+            : 'Đóng dư một chút để không phải lo mỗi buổi.',
+      },
+      {
+        id: 'active_viewer',
+        title: 'Hay vào soi quỹ',
+        howTo: 'Mở web ít nhất 5 lần trong vòng 30 ngày gần nhất.',
+        tone: 'primary',
+        unlocked: visitsLast30d >= 5,
+        progress:
+          visitsLast30d >= 5
+            ? `Đã mở web ${visitsLast30d} lần / 30 ngày`
+            : `Còn thiếu ${Math.max(0, 5 - visitsLast30d)} lượt mở web nữa thôi!`,
+      },
+    ];
+
     res.json({
       memberId,
       name: member.name,
@@ -736,6 +793,7 @@ export function createPublicRouter(db) {
       visitsLast30d,
       pendingReportCount: Number(pendingReportRow?.cnt || 0),
       badges,
+      badgeCatalog,
     });
   });
 

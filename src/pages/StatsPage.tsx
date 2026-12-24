@@ -87,6 +87,7 @@ const ACTION_LABELS: Record<string, string> = {
   view_qr: 'Xem mã QR',
   report_payment: 'Báo đã chuyển khoản',
   view_recap: 'Xem nhìn lại tháng',
+  claim_badge: 'Nhận huy hiệu mới',
 };
 
 const TAB_NAMES: Record<string, string> = {
