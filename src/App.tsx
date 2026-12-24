@@ -180,7 +180,7 @@ function AppShell() {
 
       {/* Desktop Sidebar (ZFlow sidebar tokens) */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex sticky top-0 h-dvh">
-        <div className={`flex items-center gap-3 border-b border-sidebar-border px-5 py-4 ${noelMode ? 'noel-frost-bar' : ''}`}>
+        <div className={`flex items-center gap-3 border-b border-sidebar-border px-5 py-4 md:h-[68px] ${noelMode ? 'noel-frost-bar' : ''}`}>
           <img src="/icons/icon.svg" alt="Logo" className="h-9 w-9 rounded-xl shadow-xs" />
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-sidebar-foreground">
@@ -256,7 +256,7 @@ function AppShell() {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top App Bar */}
-        <header className={`sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe ${noelMode ? 'noel-frost-bar' : ''}`}>
+        <header className={`sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md pt-safe md:h-[68px] ${noelMode ? 'noel-frost-bar' : ''}`}>
           {apiBusy && (
             <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-0.5 overflow-hidden bg-primary/15">
               <div className="h-full w-1/3 animate-[loading-slide_1s_ease-in-out_infinite] bg-primary" />

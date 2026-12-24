@@ -104,18 +104,10 @@ export function NoelSnowfall({ enabled }: { enabled: boolean }) {
   if (!enabled) return null;
 
   return (
-    <>
-      {/* Frosted ice shimmer bar at very top of screen */}
-      <div
-        className="pointer-events-none fixed top-0 right-0 left-0 z-50 h-1 bg-gradient-to-r from-sky-300/70 via-white/90 to-sky-400/70 dark:from-sky-500/40 dark:via-sky-200/60 dark:to-sky-500/40"
-        aria-hidden="true"
-      />
-      {/* Gentle 60fps Snowfall */}
-      <canvas
-        ref={canvasRef}
-        className="pointer-events-none fixed inset-0 z-40 h-full w-full"
-        aria-hidden="true"
-      />
-    </>
+    <canvas
+      ref={canvasRef}
+      className="pointer-events-none fixed inset-0 z-40 h-full w-full"
+      aria-hidden="true"
+    />
   );
 }
