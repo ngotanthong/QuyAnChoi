@@ -122,7 +122,11 @@ export function SessionsPage({
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={s.status === 'SETTLED' ? 'primary' : 'warning'}>
-                      {s.status === 'SETTLED' ? `Đã chốt v${s.settlement_version}` : 'Đang mở (Nháp)'}
+                      {s.status === 'SETTLED'
+                        ? s.settlement_version > 1
+                          ? `Đã chốt · v${s.settlement_version}`
+                          : 'Đã chốt'
+                        : 'Đang mở (Nháp)'}
                     </Badge>
                     {Boolean(s.shuttle_male_x2) && <Badge tone="neutral">Nam x2 cầu</Badge>}
                   </div>

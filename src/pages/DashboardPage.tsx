@@ -1163,7 +1163,11 @@ export function DashboardPage({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-semibold text-foreground">{s.title}</span>
                     <Badge tone={s.status === 'SETTLED' ? 'primary' : 'warning'}>
-                      {s.status === 'SETTLED' ? `Đã chốt v${s.settlement_version}` : 'Nháp'}
+                      {s.status === 'SETTLED'
+                        ? s.settlement_version > 1
+                          ? `Đã chốt · v${s.settlement_version}`
+                          : 'Đã chốt'
+                        : 'Nháp'}
                     </Badge>
                     {Boolean(s.shuttle_male_x2) && <Badge tone="neutral">Nam x2</Badge>}
                   </div>

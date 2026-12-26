@@ -419,7 +419,10 @@ export function SessionDetailPage({
               <Badge tone={isSettled ? 'primary' : 'warning'}>
                 {isSettled ? (
                   <>
-                    <Lock className="h-3 w-3" /> Đã chốt v{session.settlement_version}
+                    <Lock className="h-3 w-3" />{' '}
+                    {session.settlement_version > 1
+                      ? `Đã chốt · v${session.settlement_version}`
+                      : 'Đã chốt'}
                   </>
                 ) : (
                   'Đang mở (Nháp)'
@@ -1055,7 +1058,11 @@ export function SessionDetailPage({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-foreground">
-                  {isSettled ? `Bảng quyết toán đã chốt (v${session.settlement_version})` : 'Tạm tính quyết toán (chưa ghi sổ quỹ)'}
+                  {isSettled
+                    ? session.settlement_version > 1
+                      ? `Bảng quyết toán đã chốt (đã chỉnh v${session.settlement_version})`
+                      : 'Bảng quyết toán đã chốt'
+                    : 'Tạm tính quyết toán (chưa ghi sổ quỹ)'}
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   Tổng phân bổ TV: <Amount value={preview.totals.totalAllocatedToMembers} />
