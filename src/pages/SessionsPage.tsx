@@ -194,12 +194,13 @@ function CreateSessionModal({
   useEffect(() => {
     if (open) {
       const today = todayISO();
-      const d = new Date(`${today}T00:00:00`);
-      const wd = d.toLocaleDateString('vi-VN', { weekday: 'long' });
+      const d = new Date(`${today}T00:00:00+07:00`);
+      const wd = d.toLocaleDateString('vi-VN', { weekday: 'long', timeZone: 'Asia/Ho_Chi_Minh' });
       const label = wd.charAt(0).toUpperCase() + wd.slice(1);
       setTitle(`Cầu lông ${label} (${today.slice(8, 10)}/${today.slice(5, 7)})`);
       setLocation(defaults.clubInfo.default_location || '');
-      setStartTime(defaults.clubInfo.default_start_time || '18:00');
+      const defTime = defaults.clubInfo.default_start_time;
+      setStartTime(defTime && /^\d{2}:\d{2}$/.test(defTime) ? defTime : '18:00');
     }
   }, [open, defaults]);
 

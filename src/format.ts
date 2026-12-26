@@ -17,39 +17,68 @@ export function formatShortVND(value: number): string {
   return `${sign}${abs}`;
 }
 
+const VN_TZ = 'Asia/Ho_Chi_Minh';
+
 export function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  const d = dateStr.length === 10 ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const d = dateStr.length === 10 ? new Date(`${dateStr}T00:00:00+07:00`) : parseUtcLikeDate(dateStr);
+  if (!d || Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: VN_TZ,
+  });
+}
+
+function parseUtcLikeDate(dateStr: string): Date | null {
+  const s = dateStr.trim();
+  if (!s) return null;
+  // Already has explicit timezone (Z or +HH:MM / -HH:MM)
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(s)) {
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  // SQLite datetime('now') format: "YYYY-MM-DD HH:MM:SS" (UTC)
+  // or ISO without timezone: "YYYY-MM-DDTHH:MM:SS"
+  const normalized = (s.includes('T') ? s : s.replace(' ', 'T')) + 'Z';
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 export function formatDateTime(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  const normalized = dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T') + 'Z';
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return dateStr;
+  const d = parseUtcLikeDate(dateStr);
+  if (!d) return dateStr;
   return d.toLocaleString('vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
+    timeZone: VN_TZ,
   });
 }
 
 export function formatWeekdayDate(dateStr: string): string {
-  const d = new Date(`${dateStr}T00:00:00`);
+  const d = new Date(`${dateStr}T00:00:00+07:00`);
   if (Number.isNaN(d.getTime())) return dateStr;
-  const weekday = d.toLocaleDateString('vi-VN', { weekday: 'short' });
-  return `${weekday}, ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
+  const weekday = d.toLocaleDateString('vi-VN', { weekday: 'short', timeZone: VN_TZ });
+  return `${weekday}, ${d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: VN_TZ })}`;
 }
 
 export function todayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+  // Always return Vietnam (UTC+7) YYYY-MM-DD regardless of browser timezone
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: VN_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
   return `${y}-${m}-${d}`;
 }
 
